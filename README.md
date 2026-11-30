@@ -37,6 +37,13 @@ Puis ouvrir http://localhost:3000 (dans deux onglets pour tester seul).
 | Le Menteur | 2 à 6 | Bluff : poser 1 à 4 cartes en annonçant la valeur, n'importe qui peut crier « Menteur ! » |
 
 Les jeux à plusieurs démarrent quand l'hôte clique sur « Lancer la partie ».
+
+Pour chaque jeu : ⚡ partie rapide, 🤖 contre des bots (XP divisée par 2), 🌍 partie publique (visible dans la liste,
+rejoignable à tout moment : en cours de partie on regarde et on prend place à la manche suivante, éventuellement à la
+place d'un bot), 🔒 partie privée (code ou lien). L'hôte peut ajouter / retirer des bots et rendre la partie publique ou privée.
+Les bots (`bots.js`) ne voient que ce qu'un joueur voit (pas de triche sur les cartes cachées).
+
+🐺 Loup-Garou : bientôt (« ça arrive... »).
 Les captures d'écran sont dans `captures/`.
 
 ## Ajouter un jeu

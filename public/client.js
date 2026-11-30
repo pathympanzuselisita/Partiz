@@ -41,7 +41,7 @@ socket.on('toast', toast);
 
 // ---------- Accueil ----------
 socket.on('games', list => { games = list; renderGames(); });
-socket.on('stats', s => { stats = s; $('online').textContent = s.online; renderGames(); });
+socket.on('stats', s => { stats = s; $('online').textContent = s.online; renderGames(); renderPublicRooms(); });
 
 function renderGames() {
   const box = $('gameList'); box.innerHTML = '';
@@ -52,12 +52,38 @@ function renderGames() {
     const w = stats.waiting[g.id] || 0;
     const range = g.minPlayers === g.maxPlayers ? g.maxPlayers : `${g.minPlayers} à ${g.maxPlayers}`;
     card.append(el('div', 'meta', (g.tagline ? g.tagline + ' · ' : '') + (w ? `${w} en attente` : `${range} joueurs`)));
-    const row = el('div', 'row');
-    const quick = el('button', 'btn small', '⚡ Partie rapide');
-    quick.onclick = () => { sendName(); socket.emit('quick', g.id); };
-    const priv = el('button', 'btn ghost small', '🔒 Avec un pote');
-    priv.onclick = () => { sendName(); socket.emit('create', { gameId: g.id, isPublic: false }); };
-    row.append(quick, priv); card.append(row); box.append(card);
+    const row = el('div', 'modes');
+    const mk = (cls, txt, title, fn) => { const b = el('button', cls, txt); b.title = title; b.onclick = () => { sendName(); fn(); }; row.append(b); };
+    mk('btn small', '⚡ Partie rapide', 'Rejoindre une partie publique ou en créer une', () => socket.emit('quick', g.id));
+    mk('btn ghost small', '🤖 Contre des bots', 'Jouer tout de suite contre l\u2019ordinateur', () => socket.emit('create', { gameId: g.id, bots: true }));
+    mk('btn ghost small', '🌍 Publique', 'Créer une partie que tout le monde peut rejoindre', () => socket.emit('create', { gameId: g.id, isPublic: true }));
+    mk('btn ghost small', '🔒 Privée', 'Créer une partie accessible avec le code ou le lien', () => socket.emit('create', { gameId: g.id, isPublic: false }));
+    card.append(row); box.append(card);
+  }
+  // Bientôt disponible
+  const soon = el('div', 'card soon');
+  // Icône du Loup-Garou (repli sur un loup en emoji si l'image n'est pas encore là)
+  const wolf = el('img', 'game-icon'); wolf.src = 'img/jeux/loupgarou.png'; wolf.alt = '';
+  wolf.onerror = () => { const f = el('div', 'game-icon wolf'); f.append(el('span', 'moon', '🌕'), el('span', 'wolf-emoji', '🐺')); wolf.replaceWith(f); };
+  soon.append(wolf, el('h3', null, 'Loup-Garou'), el('div', 'meta', 'Bluff et déduction · 6 à 12 joueurs'));
+  soon.append(el('div', 'soon-badge', 'ça arrive...'));
+  box.append(soon);
+}
+
+// ---------- Parties publiques ----------
+function renderPublicRooms() {
+  const box = $('publicRooms'); box.innerHTML = '';
+  const list = (stats.publicRooms || []).filter(r => r.code !== room?.code);
+  if (!list.length) { box.append(el('div', 'muted empty', 'Aucune partie publique pour l\u2019instant… crée la tienne avec 🌍 Publique !')); return; }
+  for (const r of list) {
+    const row = el('div', 'pub-row');
+    const ic = el('img', 'pub-icon'); ic.src = `img/jeux/${r.game}.png`; ic.alt = '';
+    const info = el('div', 'pub-info');
+    info.append(el('b', null, r.gameName), el('span', 'muted', `Partie de ${r.host} · ${r.players}/${r.max} joueurs` + (r.bots ? ` (dont ${r.bots} bot${r.bots > 1 ? 's' : ''})` : '') + (r.spectators ? ` · ${r.spectators} 👀` : '')));
+    const st = el('span', 'pub-status ' + (r.open ? 'open' : 'live'), r.open ? 'En attente' : r.status === 'playing' ? 'En cours' : 'Entre deux manches');
+    const btn = el('button', 'btn small' + (r.open ? '' : ' ghost'), r.open ? 'Rejoindre' : (r.bots || r.players < r.max ? 'Rejoindre (manche suivante)' : 'Regarder'));
+    btn.onclick = () => { sendName(); socket.emit('join', r.code); };
+    row.append(ic, info, st, btn); box.append(row);
   }
 }
 socket.on('quickCreate', gameId => socket.emit('create', { gameId, isPublic: true }));
@@ -78,6 +104,9 @@ $('copyBtn').onclick = () => {
 };
 $('rematchBtn').onclick = () => socket.emit('rematch');
 $('startBtn').onclick = () => socket.emit('start');
+$('addBotBtn').onclick = () => socket.emit('addBot');
+$('removeBotBtn').onclick = () => socket.emit('removeBot');
+$('publicBtn').onclick = () => socket.emit('setPublic', !room.isPublic);
 
 socket.on('room', r => {
   if (!room || room.code !== r.code) window.scrollTo(0, 0);
@@ -106,8 +135,9 @@ function renderRoom() {
     const av = avatarEl(p, p.color);
     const info = el('div'); info.style.minWidth = 0;
     const nameRow = el('div', 'pname', p.name + (p.id === socket.id ? ' (toi)' : ''));
-    const badge = p.guest ? el('span', 'lvl guest', 'invité') : el('span', 'lvl', `Niv. ${p.level}`);
-    if (!p.guest) { d.classList.add('clickable'); d.title = 'Voir le profil'; d.onclick = () => openProfile(p.name); }
+    const badge = p.bot ? el('span', 'lvl bot', 'bot') : p.guest ? el('span', 'lvl guest', 'invité') : el('span', 'lvl', `Niv. ${p.level}`);
+    if (p.bot) av.textContent = '🤖';
+    if (!p.guest && !p.bot) { d.classList.add('clickable'); d.title = 'Voir le profil'; d.onclick = () => openProfile(p.name); }
     info.append(el('div', 'name-row'));
     info.lastChild.append(nameRow, badge);
     info.append(
@@ -122,17 +152,30 @@ function renderRoom() {
   const g = room.game, n = room.players.length, host = room.host === socket.id;
   const canStart = room.status === 'waiting' && g.minPlayers !== g.maxPlayers && n >= g.minPlayers;
   $('startBtn').classList.toggle('hidden', !(canStart && host));
+  const hostName = room.players.find(p => p.id === room.host)?.name || 'l\u2019hôte';
   if (room.status === 'waiting') {
     status = room.forfeit ? `${room.forfeit} est parti. ` : '';
-    if (canStart) status += host ? `${n} joueurs prêts — lance la partie quand tu veux !` : `En attente que ${room.players[0].name} lance la partie…`;
-    else status += `Partage le code ${room.code} pour inviter des potes !`;
+    if (canStart) status += host ? `${n} joueurs prêts — lance la partie quand tu veux !` : `En attente que ${hostName} lance la partie…`;
+    else status += host ? `Invite des potes (code ${room.code}) ou ajoute un bot 🤖` : `En attente d'autres joueurs…`;
   }
   else if (room.status === 'playing') status = myTurn() ? '👉 À toi de jouer !' : `Au tour de ${room.players[room.state.turn].name}…`;
   else status = room.state.draw ? '🤝 Match nul !' : room.state.winner === myIdx() ? '🏆 Tu as gagné !' : `😢 ${room.players[room.state.winner].name} a gagné.`;
+  if (room.spectating) status = `👀 Tu regardes la partie — tu joueras dès qu'une place se libère. ` + (room.status === 'playing' ? `(au tour de ${room.players[room.state.turn].name})` : '');
   $('status').textContent = status;
 
+  // Réglages de l'hôte : bots et visibilité
+  const hc = $('hostControls');
+  hc.classList.toggle('hidden', !host || room.status === 'playing');
+  const nBots = room.players.filter(p => p.bot).length;
+  $('addBotBtn').disabled = n >= g.maxPlayers;
+  $('removeBotBtn').classList.toggle('hidden', !nBots);
+  $('publicBtn').textContent = room.isPublic ? '🔒 Rendre privée' : '🌍 Rendre publique';
+  $('roomVis').textContent = room.isPublic ? '🌍 Publique' : '🔒 Privée';
+  $('roomVis').className = 'vis ' + (room.isPublic ? 'pub' : 'priv');
+  $('spectators').textContent = room.spectators.length ? `👀 Spectateurs : ${room.spectators.map(x => x.name).join(', ')}` : '';
+
   const rb = $('rematchBtn');
-  rb.classList.toggle('hidden', room.status !== 'over');
+  rb.classList.toggle('hidden', room.status !== 'over' || room.spectating);
   const iWant = room.players[myIdx()]?.rematch;
   rb.disabled = !!iWant; rb.textContent = iWant ? 'En attente de l\'adversaire…' : 'Rejouer';
 
@@ -686,10 +729,10 @@ $('profileModal').onclick = e => { if (e.target.id === 'profileModal') closeProf
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeProfile(); });
 
 // --- XP de fin de partie ---
-socket.on('xp', ({ gain, result, levelUp, user }) => {
+socket.on('xp', ({ gain, result, levelUp, user, bots }) => {
   me = user; renderMe();
   const label = { win: 'Victoire', draw: 'Match nul', loss: 'Bien joué' }[result];
-  toast(`${label} : +${gain} XP`);
+  toast(`${label} : +${gain} XP` + (bots ? ' (contre des bots : XP ÷ 2)' : ''));
   if (levelUp) {
     const lu = $('levelUp'); lu.innerHTML = '';
     lu.append(el('div', 'lu-star', '⭐'), el('div', 'lu-title', 'Niveau supérieur !'), el('div', 'lu-level', `Niveau ${user.level}`));

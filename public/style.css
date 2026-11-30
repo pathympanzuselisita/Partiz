@@ -321,3 +321,39 @@ button.pcard:not(:disabled):hover { transform: translateY(-5px); }
 .room-title span, #roomGame { display: inline-flex; align-items: center; gap: 10px; }
 .room-icon { width: 40px; height: 40px; border-radius: 10px; }
 @media (max-width: 480px) { .game-icon { width: 76px; height: 76px; border-radius: 18px; } }
+
+/* Façons de jouer */
+.card .modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: auto; }
+.card .modes .btn { padding: 8px 4px; font-size: .8rem; min-width: 0; line-height: 1.2; }
+
+/* Loup-Garou : bientôt */
+.card.soon { position: relative; overflow: hidden; }
+.card.soon h3, .card.soon .meta { opacity: .55; }
+.card.soon .game-icon { filter: saturate(.7) brightness(.8); }
+.game-icon.wolf { display: grid; place-items: center; position: relative; background: radial-gradient(circle at 70% 25%, #3b2f7a, #1b1440 70%); }
+.wolf .moon { position: absolute; top: 10px; right: 12px; font-size: 1.6rem; filter: drop-shadow(0 0 10px #ffe9a0); }
+.wolf .wolf-emoji { font-size: 3.2rem; margin-top: 14px; }
+.soon-badge { margin-top: auto; display: flex; justify-content: center; align-items: center; gap: 6px; padding: 14px; border-radius: 14px; border: 2px dashed rgba(255, 200, 61, .5);
+  font-family: 'Fredoka', system-ui, sans-serif; font-size: 1.4rem; font-weight: 700; color: var(--accent); background: rgba(255, 200, 61, .06); letter-spacing: .5px; cursor: not-allowed; }
+.soon-badge::before { content: '🔒'; font-size: 1.1rem; }
+
+/* Parties publiques */
+.public-rooms { display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
+.public-rooms .empty { background: var(--panel); border-radius: 12px; padding: 14px; }
+.pub-row { display: flex; align-items: center; gap: 12px; background: var(--panel); border-radius: 14px; padding: 10px 12px; }
+.pub-icon { width: 48px; height: 48px; border-radius: 12px; flex-shrink: 0; }
+.pub-info { flex: 1; display: flex; flex-direction: column; min-width: 0; font-size: .9rem; }
+.pub-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; }
+.pub-status { font-size: .75rem; font-weight: 800; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.pub-status.open { background: rgba(61, 220, 132, .15); color: #3ddc84; }
+.pub-status.live { background: rgba(255, 93, 115, .15); color: #ff8095; }
+@media (max-width: 560px) { .pub-row { flex-wrap: wrap; } .pub-row .btn { width: 100%; } .pub-status { order: -1; margin-left: auto; } }
+
+/* Salon : visibilité, réglages de l'hôte, bots */
+.vis { font-family: system-ui, sans-serif; font-size: .75rem; font-weight: 800; padding: 3px 9px; border-radius: 999px; vertical-align: middle; }
+.vis.pub { background: rgba(61, 220, 132, .15); color: #3ddc84; } .vis.priv { background: var(--panel2); color: var(--muted); }
+.host-controls { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.lvl.bot { background: #3a3370; color: #c9c3ff; }
+.player .avatar { font-size: 1.1rem; }
+
+.player { flex: 1 1 200px; }

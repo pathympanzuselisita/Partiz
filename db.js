@@ -157,10 +157,10 @@ async function getAvatar(userId) {
 }
 
 // Fin de partie : résultat 'win' | 'draw' | 'loss'
-async function recordResult(userId, game, result) {
+async function recordResult(userId, game, result, factor = 1) {
   const before = await getUser(userId);
   if (!before) return null;
-  const gain = XP[result], w = result === 'win' ? 1 : 0;
+  const gain = Math.round(XP[result] * factor), w = result === 'win' ? 1 : 0;
   await q('UPDATE users SET xp = xp + ?, games = games + 1, wins = wins + ? WHERE id = ?', [gain, w, userId]);
   await q(`INSERT INTO game_stats (user_id, game, played, wins) VALUES (?, ?, 1, ?)
     ON CONFLICT (user_id, game) DO UPDATE SET played = game_stats.played + 1, wins = game_stats.wins + excluded.wins`, [userId, game, w]);

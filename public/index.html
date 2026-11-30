@@ -63,6 +63,9 @@
     <h2>Jeux</h2>
     <section id="gameList" class="games"></section>
 
+    <h2>🌍 Parties publiques</h2>
+    <section id="publicRooms" class="public-rooms"></section>
+
     <h2>🏆 Classement</h2>
     <section id="leaderboard" class="leaderboard"></section>
   </main>
@@ -71,7 +74,7 @@
   <main id="room" class="view hidden">
     <div class="room-bar">
       <button id="leaveBtn" class="btn ghost">← Quitter</button>
-      <div class="room-title"><span id="roomGame"></span></div>
+      <div class="room-title"><span id="roomGame"></span> <span id="roomVis" class="vis"></span></div>
       <button id="copyBtn" class="btn ghost" title="Copier le lien d'invitation">Code : <b id="roomCode"></b> 📋</button>
     </div>
 
@@ -84,6 +87,12 @@
           <button id="rematchBtn" class="btn hidden">Rejouer</button>
           <button id="startBtn" class="btn hidden">▶ Lancer la partie</button>
         </div>
+        <div id="hostControls" class="host-controls hidden">
+          <button id="addBotBtn" class="btn ghost small">🤖 + Ajouter un bot</button>
+          <button id="removeBotBtn" class="btn ghost small">− Retirer un bot</button>
+          <button id="publicBtn" class="btn ghost small"></button>
+        </div>
+        <div id="spectators" class="muted small"></div>
         <div class="reacts">
           <button>👍</button><button>😂</button><button>😮</button><button>😡</button><button>🔥</button><button>GG</button>
         </div>
