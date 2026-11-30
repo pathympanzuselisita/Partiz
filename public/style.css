@@ -578,3 +578,67 @@ button.pcard:not(:disabled):hover { transform: translateY(-5px); }
 }
 
 .players:has(.team-a) .player { flex: 1 1 calc(50% - 10px); }
+
+/* ================== LOUP-GAROU ================== */
+.lg { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; border-radius: 20px; padding: 14px 10px; transition: background .8s; }
+.lg.day { background: linear-gradient(180deg, #3d6fb8 0%, #2c4f86 45%, #24375f 100%); }
+.lg.night { background: radial-gradient(ellipse at 50% 0%, #2b2363 0%, #120d2b 70%); position: relative; overflow: hidden; }
+.lg.night::before { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .7;
+  background-image: radial-gradient(1.5px 1.5px at 12% 18%, #fff, transparent), radial-gradient(1px 1px at 30% 8%, #fff, transparent), radial-gradient(1.5px 1.5px at 55% 14%, #fff, transparent), radial-gradient(1px 1px at 72% 22%, #fff, transparent), radial-gradient(1.5px 1.5px at 88% 10%, #fff, transparent), radial-gradient(1px 1px at 8% 40%, #fff, transparent), radial-gradient(1px 1px at 93% 45%, #fff, transparent);
+  animation: twinkle 3s ease-in-out infinite alternate; }
+@keyframes twinkle { to { opacity: .35; } }
+.lg.end { background: linear-gradient(180deg, #4a2f7a, #24194a); }
+.lg-sky { display: flex; flex-direction: column; align-items: center; gap: 2px; position: relative; z-index: 1; }
+.lg-title { font-family: 'Fredoka', system-ui, sans-serif; font-size: 1.6rem; font-weight: 700; }
+.lg-step { color: #d9d2ff; font-weight: 700; }
+.lg-timer { font-weight: 900; font-size: 1.05rem; background: rgba(0,0,0,.3); padding: 3px 12px; border-radius: 999px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.lg-timer.hurry { background: #ff5d73; animation: pulse .6s infinite; }
+
+.village { position: relative; width: min(600px, 100%); aspect-ratio: 1 / 1; }
+.campfire { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 26%; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(circle, #6b4a2a 0%, #4a321c 60%, rgba(74,50,28,0) 72%); }
+.lg.night .campfire { background: radial-gradient(circle, rgba(255, 233, 150, .25), rgba(0,0,0,0) 70%); }
+.fire { font-size: clamp(2.2rem, 9vw, 3.6rem); animation: flicker 1.2s ease-in-out infinite alternate; filter: drop-shadow(0 0 18px rgba(255, 170, 60, .8)); }
+.lg.night .fire { filter: drop-shadow(0 0 22px rgba(255, 240, 180, .7)); animation: none; }
+@keyframes flicker { to { transform: scale(1.08) rotate(-3deg); filter: drop-shadow(0 0 26px rgba(255, 120, 40, .9)); } }
+.house { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 1px; border: 0; background: none; color: var(--text); padding: 4px; border-radius: 14px; width: clamp(70px, 19%, 104px); transition: transform .15s, background .2s; }
+.house:disabled { cursor: default; }
+.house .roof { font-size: clamp(1.6rem, 6vw, 2.3rem); line-height: 1; filter: drop-shadow(0 4px 4px rgba(0,0,0,.4)); }
+.house-av { width: 30px; height: 30px; font-size: .8rem; margin-top: -10px; border: 2px solid #fff; }
+.house-name { font-size: .72rem; font-weight: 800; background: rgba(0,0,0,.45); padding: 1px 7px; border-radius: 999px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.house.me .house-name { background: var(--accent); color: #2b1a00; }
+.house-role { font-size: .66rem; font-weight: 800; background: #fff; color: #1b1530; padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+.house-tag { position: absolute; top: 0; right: 6px; font-size: 1rem; }
+.house-votes { position: absolute; top: -6px; left: 50%; transform: translateX(-50%); background: #ff5d73; color: #fff; font-weight: 900; font-size: .75rem; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.house-claws { position: absolute; top: -4px; left: 2px; font-size: .8rem; }
+.house.dead { opacity: .55; filter: grayscale(.8); }
+.house.target { cursor: pointer; }
+.house.target:hover { background: rgba(255,255,255,.12); transform: translate(-50%, -50%) scale(1.08); }
+.house.target .roof { animation: bob 1.4s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-4px); } }
+.house.selected, .house.my-vote { background: rgba(255, 200, 61, .25); box-shadow: 0 0 0 2px var(--accent); }
+.house.victim { background: rgba(255, 93, 115, .25); box-shadow: 0 0 0 2px #ff5d73; }
+
+.lg-panel { width: min(600px, 100%); display: flex; flex-direction: column; gap: 10px; position: relative; z-index: 1; }
+.role-card { display: flex; gap: 12px; align-items: center; background: rgba(0,0,0,.35); border-radius: 16px; padding: 10px 14px; border: 2px solid rgba(255,255,255,.12); }
+.role-card.role-loup { border-color: #ff5d73; }
+.role-icon { font-size: 2.4rem; }
+.role-name { font-family: 'Fredoka', system-ui, sans-serif; font-weight: 700; font-size: 1.15rem; }
+.role-desc { color: #d9d2ff; font-size: .85rem; }
+.role-desc.lover { color: #ff9fbf; font-weight: 700; }
+.lg-action { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; }
+.lg-help { width: 100%; text-align: center; font-weight: 700; color: #d9d2ff; }
+.lg-help.mine { color: var(--accent); font-size: 1.05rem; }
+.lg-priv { background: rgba(255, 200, 61, .1); border: 1px dashed rgba(255, 200, 61, .5); border-radius: 12px; padding: 8px 12px; font-size: .85rem; display: flex; flex-direction: column; gap: 3px; }
+.lg-log { width: min(600px, 100%); background: rgba(0,0,0,.3); border-radius: 14px; padding: 10px 14px; font-size: .85rem; display: flex; flex-direction: column; gap: 4px; position: relative; z-index: 1; }
+.lg-log .log-phase { color: var(--accent); font-weight: 700; }
+.lg-log .log-death { color: #ff9fae; font-weight: 700; }
+.lg-log .log-end { color: #3ddc84; font-weight: 900; font-size: 1rem; }
+.banner.night { background: linear-gradient(135deg, #2b2363, #4a3fa0); }
+.msg.chan { background: rgba(255, 93, 115, .08); border-radius: 8px; padding: 2px 6px; }
+.chan-tag { font-size: .68rem; font-weight: 900; background: #3a3370; padding: 1px 6px; border-radius: 6px; margin-right: 5px; }
+@media (max-width: 600px) {
+  .house-av { width: 24px; height: 24px; margin-top: -8px; }
+  .house-name { font-size: .62rem; }
+  .house-role { font-size: .58rem; }
+}

@@ -60,13 +60,6 @@ function renderGames() {
     mk('btn ghost small', '🔒 Privée', 'Créer une partie accessible avec le code ou le lien', () => socket.emit('create', { gameId: g.id, isPublic: false }));
     card.append(row); box.append(card);
   }
-  // Bientôt disponible
-  const soon = el('div', 'card soon');
-  // Icône du Loup-Garou (repli sur un loup en emoji si l'image n'est pas encore là)
-  const wolf = el('div', 'game-icon wolf'); wolf.append(el('span', 'moon', '🌕'), el('span', 'wolf-emoji', '🐺'));
-  soon.append(wolf, el('h3', null, 'Loup-Garou'), el('div', 'meta', 'Bluff et déduction · 6 à 12 joueurs'));
-  soon.append(el('div', 'soon-badge', 'ça arrive...'));
-  box.append(soon);
 }
 
 // ---------- Parties publiques ----------
@@ -161,12 +154,13 @@ function renderRoom() {
     if (canStart) status += host ? `${n} joueurs prêts — lance la partie quand tu veux !` : `En attente que ${hostName} lance la partie…`;
     else status += host ? `Invite des potes (code ${room.code}) ou ajoute un bot 🤖` : `En attente d'autres joueurs…`;
   }
+  else if (STATUS[g.id] && room.status !== 'waiting') status = STATUS[g.id](room.state);
   else if (room.status === 'playing') status = myTurn() ? '👉 À toi de jouer !' : `Au tour de ${room.players[room.state.turn].name}…`;
   else status = room.state.draw ? '🤝 Match nul !' : iWon(room.state) ? (room.state.winners?.length > 1 ? '🏆 Ton équipe a gagné !' : '🏆 Tu as gagné !') : `😢 ${(room.state.winners || [room.state.winner]).map(i => room.players[i]?.name).join(' et ')} ${room.state.winners?.length > 1 ? 'ont' : 'a'} gagné.`;
-  if (room.spectating) status = `👀 Tu regardes la partie — tu joueras dès qu'une place se libère. ` + (room.status === 'playing' ? `(au tour de ${room.players[room.state.turn].name})` : '');
+  if (room.spectating) status = `👀 Tu regardes la partie — tu joueras dès qu'une place se libère.` + (room.status === 'playing' && room.players[room.state.turn] ? ` (au tour de ${room.players[room.state.turn].name})` : '');
   $('status').textContent = status;
-  $('status').classList.toggle('myturn', myTurn());
-  $('players').classList.toggle('hidden', ['couleurs', 'menteur'].includes(g.id) && room.status !== 'waiting');
+  $('status').classList.toggle('myturn', myTurn() || !!room.state?.toAct);
+  $('players').classList.toggle('hidden', ['couleurs', 'menteur', 'loupgarou'].includes(g.id) && room.status !== 'waiting');
 
   // Réglages de l'hôte : bots et visibilité
   const hc = $('hostControls');
@@ -192,6 +186,7 @@ function renderRoom() {
 
 const colorOf = p => room.players[p]?.color || ['#ff5d73', '#3fa7ff'][p] || '#888';
 
+const STATUS = {};
 const RENDER = {
   morpion(board, s) {
     const g = el('div', 'ttt');
@@ -573,7 +568,10 @@ function addMsg(m) {
   const box = $('messages');
   const d = el('div', 'msg' + (m.system ? ' sys' : ''));
   if (m.system) d.textContent = m.text;
-  else { const b = el('b', null, m.name + ' :'); b.style.color = m.color || 'var(--accent)'; d.append(b, document.createTextNode(m.text)); }
+  else {
+    if (m.channel) { d.classList.add('chan'); d.append(el('span', 'chan-tag', m.channel)); }
+    const b = el('b', null, m.name + ' :'); b.style.color = m.color || 'var(--accent)'; d.append(b, document.createTextNode(m.text));
+  }
   box.append(d); box.scrollTop = box.scrollHeight;
 }
 socket.on('chatHistory', list => { $('messages').innerHTML = ''; list.forEach(addMsg); });
@@ -1214,3 +1212,159 @@ function fitHand(hand) {
   if (overlap < -w + 18) { hand.classList.remove('fan'); hand.classList.add('rows'); hand.style.setProperty('--overlap', '0px'); [...cards].forEach(c => { c.style.setProperty('--rot', '0deg'); c.style.setProperty('--lift', '0px'); }); return; }
   hand.style.setProperty('--overlap', `${overlap}px`);
 }
+
+// ================== LOUP-GAROU ==================
+const LG_ROLES = {
+  loup: ['🐺', 'Loup-Garou', 'Chaque nuit, la meute choisit une victime. Le jour, fais-toi passer pour un villageois !'],
+  villageois: ['🧑‍🌾', 'Villageois', 'Aucun pouvoir, mais ta voix compte : débats, démasque les loups et vote.'],
+  voyante: ['🔮', 'Voyante', 'Chaque nuit, découvre le vrai rôle d’un joueur.'],
+  sorciere: ['🧪', 'Sorcière', 'Potion de vie pour sauver la victime des loups, potion de mort pour éliminer quelqu’un. Une fois chacune.'],
+  chasseur: ['🏹', 'Chasseur', 'Si tu meurs, tu tires une dernière balle.'],
+  cupidon: ['💘', 'Cupidon', 'La 1re nuit, désigne deux amoureux : si l’un meurt, l’autre aussi.'],
+  petitefille: ['👧', 'Petite Fille', 'La nuit, tu lis ce que se disent les loups… sans savoir qui parle.'],
+};
+const LG_STEPS = { cupidon: '💘 Cupidon choisit deux amoureux…', voyante: '🔮 La Voyante consulte sa boule de cristal…', loups: '🐺 Les loups-garous choisissent leur victime…', sorciere: '🧪 La Sorcière prépare ses potions…' };
+const lg = { sel: [], witch: { save: false, kill: null, picking: false }, skew: 0, seq: null };
+const lgName = i => room.players[i]?.name || '?';
+const lgFmt = t => t.replace(/\{(\d+)\}/g, (_, i) => lgName(+i));
+
+STATUS.loupgarou = s => {
+  if (s.phase === 'end') return s.log[s.log.length - 1]?.txt || 'Partie terminée';
+  if (s.phase === 'night') return s.toAct ? '🎯 À toi d’agir !' : LG_STEPS[s.step] || '🌙 La nuit…';
+  if (s.phase === 'day') return '☀️ Le village débat…';
+  if (s.phase === 'vote') return s.toAct ? '⚖️ À toi de voter !' : '⚖️ Le village vote…';
+  if (s.phase === 'hunter') return s.toAct ? '🏹 Tire ta dernière balle !' : `🏹 ${lgName(s.hunter)} vise…`;
+  return '';
+};
+
+RENDER.loupgarou = (board, s) => {
+  const me = myIdx(), n = room.players.length;
+  if (lg.seq !== s.seq) { lg.sel = []; lg.witch = { save: false, kill: null, picking: false }; lg.seq = s.seq; }
+  lg.skew = (s.serverNow || Date.now()) - Date.now();
+  const night = s.phase === 'night', myRole = s.myRole, dead = me !== -1 && !s.alive[me];
+  const wrap = el('div', 'lg ' + (night ? 'night' : s.phase === 'end' ? 'end' : 'day'));
+
+  // Ciel : phase et compte à rebours
+  const sky = el('div', 'lg-sky');
+  const title = { night: `🌙 Nuit ${s.night}`, day: `☀️ Jour ${s.night}`, vote: '⚖️ Vote du village', hunter: '🏹 Le Chasseur', end: '🏁 Fin de la partie' }[s.phase];
+  sky.append(el('div', 'lg-title', title));
+  if (night) sky.append(el('div', 'lg-step', LG_STEPS[s.step] || ''));
+  if (s.deadline) { const c = el('div', 'lg-timer'); c.dataset.deadline = s.deadline; sky.append(c); }
+  wrap.append(sky);
+
+  // Que puis-je faire en cliquant sur une maison ?
+  let pick = null; // fonction(i) si un clic sur une maison fait une action
+  let canPick = () => false;
+  const others = i => i !== me && s.alive[i];
+  if (s.toAct && night && s.step === 'cupidon') { canPick = i => s.alive[i]; pick = i => { lg.sel = lg.sel.includes(i) ? lg.sel.filter(x => x !== i) : [...lg.sel, i].slice(-2); if (lg.sel.length === 2) socket.emit('move', { type: 'act', targets: lg.sel }); else renderRoom(); }; }
+  else if (s.toAct && night && s.step === 'voyante') { canPick = others; pick = i => socket.emit('move', { type: 'act', target: i }); }
+  else if (myRole === 'loup' && !dead && night && s.step === 'loups') { canPick = i => others(i) && s.roles[i] !== 'loup'; pick = i => socket.emit('move', { type: 'act', target: i }); }
+  else if (s.toAct && night && s.step === 'sorciere' && lg.witch.picking) { canPick = others; pick = i => { lg.witch.kill = i; lg.witch.picking = false; renderRoom(); }; }
+  else if (s.phase === 'vote' && !dead && me !== -1) { canPick = others; pick = i => socket.emit('move', { type: 'vote', target: i }); }
+  else if (s.phase === 'hunter' && s.toAct) { canPick = others; pick = i => socket.emit('move', { type: 'shoot', target: i }); }
+
+  // Le village : les maisons en cercle autour du feu
+  const village = el('div', 'village');
+  const center = el('div', 'campfire');
+  center.append(el('div', 'fire', night ? '🌕' : s.phase === 'end' ? '🏁' : '🔥'));
+  village.append(center);
+  const base = me === -1 ? 0 : me;
+  const tally = {};
+  for (const t of Object.values(s.votes || {})) tally[t] = (tally[t] || 0) + 1;
+  const claws = {};
+  for (const t of Object.values(s.wolfVotes || {})) claws[t] = (claws[t] || 0) + 1;
+  for (let k = 0; k < n; k++) {
+    const i = (base + k) % n, pl = room.players[i];
+    const ang = Math.PI / 2 + (k * 2 * Math.PI) / n;
+    const h = el('button', 'house' + (s.alive[i] ? '' : ' dead') + (i === me ? ' me' : ''));
+    h.dataset.p = i;
+    h.style.left = `${50 + 41 * Math.cos(ang)}%`; h.style.top = `${50 + 39 * Math.sin(ang)}%`;
+    const roof = el('div', 'roof', s.alive[i] ? (night ? '🏚️' : '🏠') : '🪦');
+    const av = avatarEl(pl, pl?.color); av.classList.add('house-av'); if (pl?.bot) av.textContent = '🤖';
+    h.append(roof, av, el('div', 'house-name', pl?.name || '?'));
+    const role = s.roles[i];
+    if (role) { const R = LG_ROLES[role]; h.append(el('div', 'house-role', `${R[0]} ${R[1]}`)); }
+    if (s.lover === i || (s.lovers && s.lovers.includes(i))) h.append(el('div', 'house-tag', '💘'));
+    if (tally[i]) h.append(el('div', 'house-votes', `🗳️ ${tally[i]}`));
+    if (claws[i]) h.append(el('div', 'house-claws', '🐾'.repeat(claws[i])));
+    if (s.votes && s.votes[me] === i) h.classList.add('my-vote');
+    if (s.wolfVotes && s.wolfVotes[me] === i) h.classList.add('my-vote');
+    if (lg.sel.includes(i) || lg.witch.kill === i) h.classList.add('selected');
+    if (s.victim === i) h.classList.add('victim');
+    if (pick && canPick(i)) { h.classList.add('target'); h.onclick = () => { FX.play('click'); pick(i); }; }
+    else h.disabled = true;
+    village.append(h);
+  }
+  wrap.append(village);
+
+  // Panneau : mon rôle et mes actions
+  const panel = el('div', 'lg-panel');
+  if (myRole) {
+    const R = LG_ROLES[myRole];
+    const card = el('div', 'role-card role-' + myRole);
+    card.append(el('div', 'role-icon', R[0]));
+    const txt = el('div');
+    txt.append(el('div', 'role-name', `Tu es ${R[1]}` + (dead ? ' (mort 👻)' : '')), el('div', 'role-desc', R[2]));
+    if (s.lover != null) txt.append(el('div', 'role-desc lover', `💘 Tu es amoureux(se) de ${lgName(s.lover)}.`));
+    card.append(txt);
+    panel.append(card);
+  }
+  const act = el('div', 'lg-action');
+  const btn = (txt, cls, fn) => { const b = el('button', 'btn ' + cls, txt); b.onclick = () => { FX.play('click'); fn(); }; act.append(b); return b; };
+  let help = '';
+  if (me === -1) help = '👀 Tu regardes la partie : tu vois tous les rôles.';
+  else if (dead && s.phase !== 'end' && !(s.phase === 'hunter' && s.toAct)) help = '👻 Tu es mort : tu vois tous les rôles et tu parles avec les autres fantômes.';
+  else if (night && s.toAct && s.step === 'cupidon') help = `💘 Touche deux maisons pour unir deux amoureux (${lg.sel.length}/2).`;
+  else if (night && s.toAct && s.step === 'voyante') { help = '🔮 Touche la maison dont tu veux découvrir le rôle.'; btn('Ne rien regarder', 'ghost', () => socket.emit('move', { type: 'pass' })); }
+  else if (night && myRole === 'loup' && s.step === 'loups') help = s.wolfTarget != null ? `🐺 La meute vise ${lgName(s.wolfTarget)}. Toute la meute doit choisir la même maison.` : '🐺 Touche la maison de votre victime (discutez dans le chat de la meute).';
+  else if (night && s.toAct && s.step === 'sorciere') {
+    help = s.victim != null ? `🧪 Les loups ont attaqué ${lgName(s.victim)}.` : '🧪 Les loups n’ont attaqué personne cette nuit.';
+    if (s.potions.life && s.victim != null) { const b = btn(lg.witch.save ? '✅ Je la sauve' : '💚 Potion de vie', lg.witch.save ? '' : 'ghost', () => { lg.witch.save = !lg.witch.save; renderRoom(); }); }
+    if (s.potions.death) btn(lg.witch.kill != null ? `☠️ ${lgName(lg.witch.kill)}` : lg.witch.picking ? 'Touche une maison…' : '☠️ Potion de mort', lg.witch.kill != null ? '' : 'ghost', () => { lg.witch.picking = !lg.witch.picking; lg.witch.kill = null; renderRoom(); });
+    btn('Valider', '', () => socket.emit('move', { type: 'witch', save: lg.witch.save, kill: lg.witch.kill }));
+  }
+  else if (night) help = myRole === 'petitefille' ? '👧 Tu espionnes la meute : leurs messages apparaissent dans le chat… sans leurs noms.' : '😴 Tu dors… Attends que le jour se lève.';
+  else if (s.phase === 'day') { help = '💬 Débattez dans le chat. Qui est louche ?'; const b = btn(s.skipped ? `⏩ En attente (${s.skip}/${s.alive.filter(Boolean).length})` : `⏩ Passer au vote (${s.skip}/${s.alive.filter(Boolean).length})`, 'ghost', () => socket.emit('move', { type: 'skip' })); b.disabled = s.skipped; }
+  else if (s.phase === 'vote') help = s.votes[me] != null ? `🗳️ Tu as voté contre ${lgName(s.votes[me])}. Tu peux changer d'avis.` : '⚖️ Touche la maison du joueur à éliminer.';
+  else if (s.phase === 'hunter') help = s.toAct ? '🏹 Touche la maison de celui que tu emportes avec toi !' : `🏹 ${lgName(s.hunter)} choisit sa cible…`;
+  else if (s.phase === 'end') help = s.log[s.log.length - 1]?.txt || '';
+  act.prepend(el('div', 'lg-help' + (s.toAct || (myRole === 'loup' && night && s.step === 'loups') ? ' mine' : ''), help));
+  panel.append(act);
+  // Infos privées (rôle découvert, amoureux…)
+  if (s.priv?.length > 1) {
+    const pv = el('div', 'lg-priv');
+    s.priv.slice(1).slice(-4).forEach(m => pv.append(el('div', null, lgFmt(m.txt))));
+    panel.append(pv);
+  }
+  wrap.append(panel);
+
+  // Journal de la partie
+  const logBox = el('div', 'lg-log');
+  s.log.slice(-8).forEach(l => logBox.append(el('div', 'log-' + l.kind, lgFmt(l.txt))));
+  wrap.append(logBox);
+  board.append(wrap);
+  lgTick();
+};
+
+// Compte à rebours
+function lgTick() {
+  document.querySelectorAll('.lg-timer').forEach(t => {
+    const ms = Math.max(0, +t.dataset.deadline - (Date.now() + lg.skew));
+    const sec = Math.ceil(ms / 1000);
+    t.textContent = `⏳ ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    t.classList.toggle('hurry', sec <= 5);
+  });
+}
+setInterval(lgTick, 250);
+
+ANIM.loupgarou = (prev, s) => {
+  if (prev.phase !== s.phase) {
+    if (s.phase === 'night') { FX.banner(`🌙 La nuit ${s.night} tombe…`, 'night', 1400); FX.play('howl'); }
+    else if (s.phase === 'day') FX.banner('☀️ Le jour se lève', 'good', 1300);
+    else if (s.phase === 'vote') FX.banner('⚖️ Place au vote !', 'turn', 1200);
+    else if (s.phase === 'hunter') FX.banner('🏹 Le Chasseur tire !', 'bad', 1200);
+  }
+  const newDeaths = s.alive.map((a, i) => (!a && prev.alive[i] ? i : -1)).filter(i => i >= 0);
+  newDeaths.forEach((i, k) => setTimeout(() => { const h = document.querySelector(`.house[data-p="${i}"]`); FX.bubble(h, '💀', 'bad'); FX.shake(h); FX.play('lose'); }, 400 + k * 500));
+  if (s.toAct && !prev.toAct) { FX.play('turn'); FX.vibrate(80); if (s.phase === 'night') FX.banner('🎯 À toi d’agir !', 'turn', 1000); }
+};

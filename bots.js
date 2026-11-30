@@ -238,5 +238,52 @@ function menteurChallenge(v, me) {
   return Math.random() < p;
 }
 
-const AI = { morpion, puissance4: p4, pipopipette, dames, billard, billard2: billard, couleurs, menteur: menteurTurn };
-module.exports = { AI, NAMES, menteurChallenge };
+// ---------- Loup-Garou ----------
+function loupgarou(v, me) {
+  const alive = v.alive.map((x, i) => (x ? i : -1)).filter(i => i >= 0);
+  const others = alive.filter(i => i !== me);
+  const knownWolves = v.roles.map((r, i) => (r === 'loup' ? i : -1)).filter(i => i >= 0 && v.alive[i] && i !== me);
+  const notWolf = others.filter(i => v.roles[i] !== 'loup' || v.myRole !== 'loup');
+  if (v.phase === 'night') {
+    if (v.step === 'cupidon') { const pick = [...alive].sort(() => Math.random() - 0.5).slice(0, 2); return { type: 'act', targets: pick }; }
+    if (v.step === 'voyante') { const unknown = others.filter(i => v.roles[i] === null); return unknown.length ? { type: 'act', target: rand(unknown) } : { type: 'pass' }; }
+    if (v.step === 'loups') {
+      const prey = others.filter(i => v.roles[i] !== 'loup');
+      // suit le choix déjà fait par la meute, sinon choisit
+      const t = v.wolfTarget != null && prey.includes(v.wolfTarget) && Math.random() < 0.85 ? v.wolfTarget : rand(prey);
+      return { type: 'act', target: t };
+    }
+    if (v.step === 'sorciere') {
+      const mv = { type: 'witch', save: false, kill: null };
+      if (v.potions?.life && v.victim != null && (v.victim === me || Math.random() < 0.6)) mv.save = true;
+      else if (v.potions?.death && v.night > 1 && Math.random() < 0.25) mv.kill = rand(others);
+      return mv;
+    }
+  }
+  if (v.phase === 'day') return Math.random() < 0.5 ? { type: 'skip' } : null;
+  if (v.phase === 'vote') {
+    const tally = {};
+    for (const t of Object.values(v.votes)) tally[t] = (tally[t] || 0) + 1;
+    let pool = v.myRole === 'loup' ? others.filter(i => v.roles[i] !== 'loup') : others;
+    if (v.myRole !== 'loup' && knownWolves.length) return { type: 'vote', target: rand(knownWolves) }; // la Voyante sait
+    const lead = Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([t]) => +t).find(t => pool.includes(t));
+    return { type: 'vote', target: lead !== undefined && Math.random() < 0.6 ? lead : rand(pool.length ? pool : others) };
+  }
+  if (v.phase === 'hunter') {
+    const pool = knownWolves.length && v.myRole !== 'loup' ? knownWolves : others;
+    return { type: 'shoot', target: rand(pool) };
+  }
+  return null;
+}
+const LG_TALK = {
+  day: ['Bonjour le village ! 🌞', 'Moi je trouve {x} un peu louche… 🤨', 'Je suis simple villageois, promis 😇', 'Quelqu’un a une info ?', '{x}, tu faisais quoi cette nuit ?', 'Je vote {x} si personne n’a mieux.', 'Restons calmes et réfléchissons 🧠'],
+  wolves: ['On prend {x} ? 🐺', 'Pas {x}, trop suspect demain…', 'Ok pour moi 👍', 'Discrets demain hein 🤫'],
+};
+function loupgarouTalk(v, me, channel) {
+  const others = v.alive.map((x, i) => (x && i !== me ? i : -1)).filter(i => i >= 0 && (channel !== 'wolves' || v.roles[i] !== 'loup'));
+  if (!others.length) return null;
+  return rand(LG_TALK[channel]).replace('{x}', `{${rand(others)}}`);
+}
+
+const AI = { loupgarou, morpion, puissance4: p4, pipopipette, dames, billard, billard2: billard, couleurs, menteur: menteurTurn };
+module.exports = { AI, NAMES, menteurChallenge, loupgarouTalk };

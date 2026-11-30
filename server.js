@@ -4,7 +4,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const GAMES = require('./games');
 const db = require('./db');
-const { AI, NAMES: BOT_NAMES, menteurChallenge } = require('./bots');
+const { AI, NAMES: BOT_NAMES, menteurChallenge, loupgarouTalk } = require('./bots');
 
 const rooms = new Map(); // code -> room
 const app = express();
@@ -94,7 +94,46 @@ function broadcast(room) {
   for (const id of io.sockets.adapter.rooms.get(room.code) || []) {
     io.to(id).emit('room', publicRoom(room, id));
   }
+  schedulePhaseTimer(room);
   scheduleBots(room);
+}
+
+// Jeux chronométrés (Loup-Garou) : quand le temps d'une étape est écoulé, le jeu passe à la suite
+function schedulePhaseTimer(room) {
+  clearTimeout(room.phaseTimer);
+  const s = room.state;
+  if (room.status !== 'playing' || !room.game.timer || !s?.deadline) return;
+  const seq = s.seq;
+  room.phaseTimer = setTimeout(() => {
+    if (rooms.get(room.code) !== room || room.status !== 'playing' || room.state.seq !== seq) return;
+    room.game.timer(room.state);
+    endIfOver(room);
+    broadcast(room);
+  }, Math.max(0, s.deadline - Date.now()) + 150);
+}
+
+// Envoie un message de chat en respectant les canaux du jeu (meute, fantômes…)
+function sendChat(room, p, name, color, text) {
+  const s = room.state, g = room.game;
+  if (room.status === 'playing' && g.chatChannel) {
+    const ch = g.chatChannel(s, p);
+    if (!ch) return 'sleep';
+    if (ch !== 'all') {
+      const label = { wolves: '🐺 Meute', dead: '👻 Fantômes' }[ch] || '';
+      for (const id of io.sockets.adapter.rooms.get(room.code) || []) {
+        const q = room.players.findIndex(pl => pl.id === id);
+        const how = g.hears(s, q, ch);
+        if (!how) continue;
+        io.to(id).emit('chat', { name: how === 'anon' ? '🐺 Un loup' : name, color: how === 'anon' ? '#ff5d73' : color, text, channel: label, at: Date.now() });
+      }
+      return 'ok';
+    }
+  }
+  const msg = { name, color, text, at: Date.now() };
+  room.chat.push(msg);
+  if (room.chat.length > 100) room.chat.shift();
+  io.to(room.code).emit('chat', msg);
+  return 'ok';
 }
 
 function system(room, text) {
@@ -179,7 +218,7 @@ function applyMove(room, p, payload) {
   if (!room.game.anyTurn && p !== room.state.turn) return "Ce n'est pas ton tour !";
   const res = room.game.move(room.state, p, payload || {});
   if (typeof res === 'string') return res;
-  if (res && res.say) system(room, res.say.replace(/\{(\d)\}/g, (_, i) => room.players[i]?.name || '?'));
+  if (res && res.say) system(room, res.say.replace(/\{(\d+)\}/g, (_, i) => room.players[i]?.name || '?'));
   endIfOver(room);
   broadcast(room);
   return null;
@@ -213,6 +252,37 @@ function scheduleBots(room) {
       const [, i] = challengers[Math.floor(Math.random() * challengers.length)];
       room.botTimers.push(setTimeout(() => alive() && applyMove(room, i, { type: 'challenge' }), 900 + Math.random() * 700));
     }
+  }
+
+  // Jeux où plusieurs joueurs agissent en même temps (Loup-Garou)
+  if (room.game.simultaneous) {
+    const ph = s.phase, ranges = { night: [1800, 5000], vote: [1500, 5000], day: [8000, 30000], hunter: [2000, 4500] }[ph] || [1500, 4000];
+    for (const i of room.game.actors(s)) {
+      if (!room.players[i]?.bot) continue;
+      room.botTimers.push(setTimeout(() => {
+        if (!alive()) return;
+        let mv;
+        try { mv = AI[room.game.id](view(i), i); } catch (e) { console.error('Bot :', e); return; }
+        if (!mv) return;
+        const err = applyMove(room, i, mv);
+        if (err) console.error(`Bot ${room.game.id} :`, err, JSON.stringify(mv));
+      }, ranges[0] + Math.random() * (ranges[1] - ranges[0])));
+    }
+    // Les bots discutent un peu (une fois par étape)
+    if (room.game.id === 'loupgarou' && room.talkSeq !== s.seq && (ph === 'day' || (ph === 'night' && s.step === 'loups'))) {
+      room.talkSeq = s.seq;
+      room.players.forEach((pl, i) => {
+        if (!pl.bot || !s.alive[i]) return;
+        const ch = ph === 'day' ? 'day' : s.roles[i] === 'loup' ? 'wolves' : null;
+        if (!ch || Math.random() > (ph === 'day' ? 0.45 : 0.5)) return;
+        setTimeout(() => {
+          if (rooms.get(room.code) !== room || room.state !== s || s.seq !== room.talkSeq) return;
+          const line = loupgarouTalk(view(i), i, ch);
+          if (line) sendChat(room, i, pl.name, pl.color, line.replace(/\{(\d+)\}/g, (_, k) => room.players[k]?.name || '?'));
+        }, 2500 + Math.random() * (ph === 'day' ? 30000 : 10000));
+      });
+    }
+    return;
   }
 
   const p = s.turn, bot = room.players[p];
@@ -307,7 +377,7 @@ function leaveRoom(socket) {
   }
   // Plus aucun humain : on ferme le salon
   if (!humans(room).length && !room.spectators.length) {
-    clearTimeout(room.botTimer);
+    clearTimeout(room.botTimer); clearTimeout(room.phaseTimer);
     rooms.delete(room.code);
   } else if (idx !== -1) {
     seatSpectators(room);
@@ -464,11 +534,9 @@ io.on('connection', socket => {
     const room = rooms.get(socket.data.room);
     const t = clean(text, 200);
     if (!room || !t) return;
-    const player = room.players.find(p => p.id === socket.id);
-    const msg = { name: socket.data.name + (player ? '' : ' 👀'), color: player?.color, text: t, at: Date.now() };
-    room.chat.push(msg);
-    if (room.chat.length > 100) room.chat.shift();
-    io.to(room.code).emit('chat', msg);
+    const pi = room.players.findIndex(p => p.id === socket.id), player = room.players[pi];
+    const r = sendChat(room, pi, socket.data.name + (player ? '' : ' 👀'), player?.color, t);
+    if (r === 'sleep') socket.emit('toast', '😴 Tu dors… impossible de parler la nuit.');
   });
 
   socket.on('react', emoji => {

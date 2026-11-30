@@ -43,6 +43,7 @@ const FX = (() => {
     truth: () => { tone(523, 0.1, { type: 'triangle' }); tone(784, 0.2, { type: 'triangle', delay: 0.1 }); },
     win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.22, { type: 'triangle', delay: i * 0.11, vol: 0.2 })),
     lose: () => [440, 392, 330, 262].forEach((f, i) => tone(f, 0.25, { type: 'triangle', delay: i * 0.14, vol: 0.14 })),
+    howl: () => { tone(320, 1.1, { type: 'sine', vol: 0.12, slide: 260 }); tone(330, 1.0, { type: 'triangle', vol: 0.05, delay: 0.05, slide: 240 }); },
     levelup: () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.16, { type: 'square', delay: i * 0.08, vol: 0.08 })),
   };
   const play = name => { try { SOUNDS[name]?.(); } catch {} };

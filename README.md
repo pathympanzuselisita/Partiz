@@ -35,6 +35,8 @@ Puis ouvrir http://localhost:3000 (dans deux onglets pour tester seul).
 | Billard | 2 | « 8 » : pleines contre rayées, fautes, bille en main. Physique simulée par le serveur |
 | Couleurs Folles | 2 à 6 | Jeu de défausse : +2, +4, inversion, passe, joker |
 | Le Menteur | 2 à 6 | Bluff : poser 1 à 4 cartes en annonçant la valeur, n'importe qui peut crier « Menteur ! » |
+| Billard 2v2 | 4 | Équipes A/B qui jouent en alternance |
+| Loup-Garou | 5 à 12 | Rôles des « Loups de Brumeval » : Loup-Garou, Villageois, Voyante, Sorcière, Chasseur, Cupidon, Petite Fille. Nuits chronométrées rôle par rôle, débat puis vote, chat de la meute la nuit, fantômes entre eux |
 
 Les jeux à plusieurs démarrent quand l'hôte clique sur « Lancer la partie ».
 
@@ -43,7 +45,7 @@ rejoignable à tout moment : en cours de partie on regarde et on prend place à 
 place d'un bot), 🔒 partie privée (code ou lien). L'hôte peut ajouter / retirer des bots et rendre la partie publique ou privée.
 Les bots (`bots.js`) ne voient que ce qu'un joueur voit (pas de triche sur les cartes cachées).
 
-🐺 Loup-Garou : bientôt (« ça arrive... »).
+🐺 Loup-Garou : `games/loupgarou.js` (règles) ; `LG_SPEED=0.2` accélère les chronos pour tester.
 Les captures d'écran sont dans `captures/`.
 
 ## Ajouter un jeu

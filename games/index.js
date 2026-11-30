@@ -7,5 +7,6 @@ const list = [
   require('./billard2'),
   require('./couleurs'),
   require('./menteur'),
+  require('./loupgarou'),
 ];
 module.exports = Object.fromEntries(list.map(g => [g.id, g]));
