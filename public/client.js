@@ -63,8 +63,7 @@ function renderGames() {
   // Bientôt disponible
   const soon = el('div', 'card soon');
   // Icône du Loup-Garou (repli sur un loup en emoji si l'image n'est pas encore là)
-  const wolf = el('img', 'game-icon'); wolf.src = 'img/jeux/loupgarou.png'; wolf.alt = '';
-  wolf.onerror = () => { const f = el('div', 'game-icon wolf'); f.append(el('span', 'moon', '🌕'), el('span', 'wolf-emoji', '🐺')); wolf.replaceWith(f); };
+  const wolf = el('div', 'game-icon wolf'); wolf.append(el('span', 'moon', '🌕'), el('span', 'wolf-emoji', '🐺'));
   soon.append(wolf, el('h3', null, 'Loup-Garou'), el('div', 'meta', 'Bluff et déduction · 6 à 12 joueurs'));
   soon.append(el('div', 'soon-badge', 'ça arrive...'));
   box.append(soon);
@@ -118,12 +117,14 @@ socket.on('room', r => {
   $('roomGame').append(ri, document.createTextNode(r.game.name));
   $('roomCode').textContent = r.code;
   renderRoom();
+  roomEffects(prevRoom, r);
 });
 
-function myIdx() { return room.players.findIndex(p => p.id === socket.id); }
-function myTurn() { return room.status === 'playing' && room.state.turn === myIdx(); }
+function myIdx() { return room ? room.players.findIndex(p => p.id === socket.id) : -1; }
+function myTurn() { return !!room && room.status === 'playing' && room.state.turn === myIdx(); }
 
 function renderRoom() {
+  if (!room) return;
   // Joueurs
   const box = $('players'); box.innerHTML = '';
   const slots = room.status === 'waiting' ? room.game.maxPlayers : room.players.length;
@@ -162,6 +163,8 @@ function renderRoom() {
   else status = room.state.draw ? '🤝 Match nul !' : room.state.winner === myIdx() ? '🏆 Tu as gagné !' : `😢 ${room.players[room.state.winner].name} a gagné.`;
   if (room.spectating) status = `👀 Tu regardes la partie — tu joueras dès qu'une place se libère. ` + (room.status === 'playing' ? `(au tour de ${room.players[room.state.turn].name})` : '');
   $('status').textContent = status;
+  $('status').classList.toggle('myturn', myTurn());
+  $('players').classList.toggle('hidden', ['couleurs', 'menteur'].includes(g.id) && room.status !== 'waiting');
 
   // Réglages de l'hôte : bots et visibilité
   const hc = $('hostControls');
@@ -198,12 +201,18 @@ const RENDER = {
       b.onclick = () => socket.emit('move', { cell: i });
       g.append(b);
     });
+    if (s.line) {
+      const pos = i => [((i % 3) + 0.5) * 100 / 3, (Math.floor(i / 3) + 0.5) * 100 / 3];
+      const [x1, y1] = pos(s.line[0]), [x2, y2] = pos(s.line[2]);
+      g.insertAdjacentHTML('beforeend', `<svg class="strike" viewBox="0 0 100 100"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" /></svg>`);
+    }
     board.append(g);
   },
 
   puissance4(board, s) {
     const g = el('div', 'c4' + (myTurn() ? ' my-turn' : ''));
-    const isNew = prevRoom?.state && JSON.stringify(prevRoom.state.last) !== JSON.stringify(s.last);
+    g.style.setProperty('--me', colorOf(myIdx()));
+    const isNew = false;
     s.board.forEach((row, r) => row.forEach((v, c) => {
       const b = el('button', 'cell'); b.dataset.col = c;
       if (v !== null) b.style.background = colorOf(v);
@@ -211,8 +220,8 @@ const RENDER = {
       if (s.line?.some(([rr, cc]) => rr === r && cc === c)) b.classList.add('win');
       b.disabled = !myTurn();
       b.onclick = () => socket.emit('move', { col: c });
-      b.onmouseenter = () => g.querySelectorAll(`[data-col="${c}"]`).forEach(x => x.classList.add('col-hover'));
-      b.onmouseleave = () => g.querySelectorAll('.col-hover').forEach(x => x.classList.remove('col-hover'));
+      b.onmouseenter = () => { g.querySelectorAll(`[data-col="${c}"]`).forEach(x => x.classList.add('col-hover')); const free = [...g.querySelectorAll(`[data-col="${c}"]`)].filter((x, rr) => s.board[rr][c] === null).pop(); free?.classList.add('preview'); };
+      b.onmouseleave = () => g.querySelectorAll('.col-hover, .preview').forEach(x => x.classList.remove('col-hover', 'preview'));
       g.append(b);
     }));
     board.append(g);
@@ -229,7 +238,7 @@ const RENDER = {
     const lastSq = new Set(s.last ? [s.last.from, ...s.last.path] : []);
     for (let vr = 0; vr < N; vr++) for (let vc = 0; vc < N; vc++) {
       const r = flip ? N - 1 - vr : vr, c = flip ? N - 1 - vc : vc, id = r * N + c;
-      const cell = el('button', 'sq ' + ((r + c) % 2 ? 'dark' : 'light'));
+      const cell = el('button', 'sq ' + ((r + c) % 2 ? 'dark' : 'light')); cell.dataset.id = id;
       if (lastSq.has(id)) cell.classList.add('last');
       if (s.last?.cap.includes(id)) cell.classList.add('taken');
       const pc = s.board[r][c];
@@ -317,66 +326,115 @@ const RENDER = {
   },
 
   couleurs(board, s) {
-    const wrap = el('div', 'cards-table');
     const mine = myTurn();
-    const center = el('div', 'center');
-    const deck = el('button', 'ucard back');
-    deck.append(el('span', 'deck-count', s.deckCount));
-    deck.title = 'Piocher';
+    const { table, center, seats } = cardTable(s, {
+      glow: { r: '#ef476f', j: '#f4b400', v: '#06b67f', b: '#2d7ff9' }[s.color],
+      seatExtra: (seat, p) => { if (s.counts[p] === 1) seat.append(el('div', 'seat-tag', '🔔 1 carte !')); },
+    });
+    table.dataset.game = 'couleurs';
+    // Pioche (infinie)
+    const deck = el('button', 'ucard back deck');
+    deck.append(el('span', 'deck-inf', '∞'));
+    deck.title = 'Piocher une carte';
     deck.disabled = !mine || s.drawn !== null;
-    deck.onclick = () => socket.emit('move', { type: 'draw' });
-    const colorChip = el('div', 'color-chip c-' + s.color, `${s.dir === 1 ? '↻' : '↺'}`);
-    colorChip.title = 'Couleur demandée';
-    center.append(deck, uCard(s.top), colorChip);
-    const last = el('div', 'last-action', s.last ? `${room.players[s.last.p]?.name} ${s.last.txt}` : 'Pose une carte de la même couleur ou de la même valeur.');
-    const handBox = el('div', 'hand');
+    if (mine && !s.playable.length && s.drawn === null) { deck.classList.add('must'); deck.append(el('span', 'must-arrow', 'Pioche !')); }
+    deck.onclick = () => { FX.play('click'); socket.emit('move', { type: 'draw' }); };
+    // Défausse : les dernières cartes légèrement en vrac
+    const pile = el('div', 'discard');
+    s.pile.forEach((c, i) => {
+      const d = uCard(c); d.classList.add('in-pile');
+      d.style.transform = `rotate(${((c.id * 47) % 30) - 15}deg) translate(${((c.id * 13) % 9) - 4}px, ${((c.id * 7) % 9) - 4}px)`;
+      if (i === s.pile.length - 1) d.classList.add('top');
+      pile.append(d);
+    });
+    // Couleur demandée + sens du jeu
+    const ring = el('div', 'dir-ring ' + (s.dir === 1 ? 'cw' : 'ccw'));
+    ring.append(el('span', null, s.dir === 1 ? '↻' : '↺'));
+    const chip = el('div', 'color-chip c-' + s.color); chip.title = 'Couleur demandée';
+    ring.append(chip);
+    center.append(deck, pile, ring);
+
+    // Message d'aide
+    const COL = { r: 'rouge', j: 'jaune', v: 'verte', b: 'bleue' };
+    let help = '';
+    if (room.status !== 'playing') help = '';
+    else if (mine && s.drawn !== null) help = '🃏 Tu peux poser la carte piochée… ou passer.';
+    else if (mine && !s.playable.length) help = '😬 Aucune carte jouable : touche la pioche !';
+    else if (mine) help = `👉 Pose une carte ${COL[s.color]} ou un ${({ sens: '⇄', passe: '⊘', joker: '★' })[s.top.v] || s.top.v}`;
+    else help = `${room.players[s.turn]?.name} réfléchit…`;
+    const helpEl = el('div', 'table-help' + (mine ? ' mine' : ''), help);
+
+    // Ma main en éventail
+    const handBox = el('div', 'hand fan' + (mine ? ' active' : ''));
+    handBox.id = 'myHand';
     const order = { r: 0, j: 1, v: 2, b: 3, w: 4 };
-    [...s.hand].sort((a, b) => order[a.c] - order[b.c] || a.v.localeCompare(b.v, 'fr', { numeric: true })).forEach(c => {
+    const cards = [...s.hand].sort((a, b) => order[a.c] - order[b.c] || a.v.localeCompare(b.v, 'fr', { numeric: true }));
+    const n = cards.length, spread = Math.min(5, 50 / Math.max(n, 1));
+    requestAnimationFrame(() => fitHand(handBox));
+    cards.forEach((c, i) => {
       const ok = s.playable.includes(c.id);
       const b = uCard(c, 'button');
+      const off = i - (n - 1) / 2;
+      b.style.setProperty('--rot', `${off * spread}deg`);
+      b.style.setProperty('--lift', `${Math.abs(off) * Math.abs(off) * 0.6}px`);
       b.classList.toggle('ok', ok); b.disabled = !ok;
       if (c.id === s.drawn) b.classList.add('drawn');
+      if (prevCouleursHand && !prevCouleursHand.has(c.id)) b.classList.add('new');
       b.onclick = () => {
-        if (c.c !== 'w') return socket.emit('move', { type: 'play', id: c.id });
+        if (c.c !== 'w') { FX.play('click'); return socket.emit('move', { type: 'play', id: c.id }); }
         picker.classList.remove('hidden'); picker.dataset.id = c.id;
       };
       handBox.append(b);
     });
+    prevCouleursHand = new Set(s.hand.map(c => c.id));
     const picker = el('div', 'picker hidden');
     picker.append(el('div', null, 'Choisis une couleur :'));
     const row = el('div', 'row');
-    for (const [k, n] of [['r', 'Rouge'], ['j', 'Jaune'], ['v', 'Vert'], ['b', 'Bleu']]) {
-      const b = el('button', 'pick c-' + k, n);
-      b.onclick = () => { socket.emit('move', { type: 'play', id: +picker.dataset.id, color: k }); picker.classList.add('hidden'); };
+    for (const [k, nm] of [['r', 'Rouge'], ['j', 'Jaune'], ['v', 'Vert'], ['b', 'Bleu']]) {
+      const b = el('button', 'pick c-' + k, nm);
+      b.onclick = () => { FX.play('click'); socket.emit('move', { type: 'play', id: +picker.dataset.id, color: k }); picker.classList.add('hidden'); };
       row.append(b);
     }
     picker.append(row);
     const acts = el('div', 'row');
-    if (mine && s.drawn !== null) { const pass = el('button', 'btn ghost', 'Passer'); pass.onclick = () => socket.emit('move', { type: 'pass' }); acts.append(pass); }
-    wrap.append(center, last, picker, el('div', 'hand-label', `Ta main (${s.hand.length})`), handBox, acts);
+    if (mine && s.drawn !== null) { const pass = el('button', 'btn ghost', 'Passer mon tour'); pass.onclick = () => socket.emit('move', { type: 'pass' }); acts.append(pass); }
+    const wrap = el('div', 'cards-game');
+    wrap.append(table, helpEl, picker);
+    if (myIdx() !== -1) wrap.append(el('div', 'hand-label', `Ta main · ${n} carte${n > 1 ? 's' : ''}`), handBox, acts);
     board.append(wrap);
   },
 
   menteur(board, s) {
-    const wrap = el('div', 'cards-table');
     const mi = myIdx();
     const sel = (selected.menteur ||= new Set());
     for (const id of [...sel]) if (!s.hand.some(c => c.id === id)) sel.delete(id);
-    const center = el('div', 'center');
-    const pile = el('div', 'pile' + (s.pileCount ? '' : ' empty'));
-    for (let i = 0; i < Math.min(s.pileCount, 6); i++) { const c = el('div', 'pcard back'); c.style.left = '12px'; c.style.top = '8px'; c.style.transform = `translate(${i * 3}px, ${-i * 2}px) rotate(${(i * 37 % 15) - 7}deg)`; pile.append(c); }
+    const { table, center } = cardTable(s, {
+      glow: s.pending ? '#ff5d73' : '#ffc83d',
+      seatExtra: (seat, p) => {
+        if (s.pending?.p === p) seat.append(el('div', 'claim', `${s.pending.count} × ${RANK_NAMES[s.pending.rank]} ?`));
+        if (s.counts[p] === 0) seat.append(el('div', 'seat-tag', '🏁 plus de cartes !'));
+      },
+    });
+    table.dataset.game = 'menteur';
+    const pile = el('div', 'pile');
+    for (let i = 0; i < Math.min(s.pileCount, 8); i++) {
+      const c = el('div', 'pcard back'); c.style.transform = `translate(${(i * 37 % 11) - 5}px, ${-i * 2}px) rotate(${(i * 53 % 24) - 12}deg)`; pile.append(c);
+    }
+    if (!s.pileCount) pile.classList.add('empty');
     pile.append(el('div', 'pile-count', s.pileCount ? `${s.pileCount} carte${s.pileCount > 1 ? 's' : ''}` : 'Tas vide'));
     const ask = el('div', 'ask');
-    ask.append(el('div', 'ask-label', 'Valeur à annoncer'), el('div', 'ask-rank', RANK_NAMES[s.rank]));
+    ask.append(el('div', 'ask-label', 'À annoncer'), el('div', 'ask-rank', RANK_NAMES[s.rank]));
     center.append(pile, ask);
-    wrap.append(center);
 
-    if (s.pending) {
+    const wrap = el('div', 'cards-game');
+    wrap.append(table);
+    // Accusation
+    if (s.pending && room.status === 'playing') {
       const pd = el('div', 'pending');
       const who = room.players[s.pending.p]?.name;
       pd.append(el('div', null, `${who} dit avoir posé ${s.pending.count} × ${RANK_NAMES[s.pending.rank]}${s.pending.lastCards ? ' — ses dernières cartes !' : ''}`));
       const row = el('div', 'row');
-      if (mi !== s.pending.p && room.status === 'playing') {
+      if (mi !== -1 && mi !== s.pending.p) {
         const liar = el('button', 'btn liar', '🤥 Menteur !'); liar.onclick = () => socket.emit('move', { type: 'challenge' }); row.append(liar);
       }
       if (s.pending.lastCards && myTurn()) {
@@ -384,27 +442,42 @@ const RENDER = {
       }
       pd.append(row); wrap.append(pd);
     }
+    // Résultat de la dernière accusation
     if (s.reveal) {
       const rv = el('div', 'reveal ' + (s.reveal.liar ? 'lie' : 'truth'));
-      rv.append(el('div', null, `${room.players[s.reveal.target]?.name} avait annoncé ${s.reveal.cards.length} × ${RANK_NAMES[s.reveal.rank]} : ` +
-        (s.reveal.liar ? 'MENSONGE !' : 'c\'était vrai !') + ` ${room.players[s.reveal.loser]?.name} ramasse ${s.reveal.taken} cartes.`));
-      const cs = el('div', 'row'); s.reveal.cards.forEach(c => cs.append(pCard(c, c.r !== s.reveal.rank ? 'bad' : 'good'))); rv.append(cs);
+      rv.append(el('div', 'stamp', s.reveal.liar ? 'MENSONGE !' : 'VRAI !'));
+      rv.append(el('div', null, `${room.players[s.reveal.target]?.name} avait annoncé ${s.reveal.cards.length} × ${RANK_NAMES[s.reveal.rank]} — ${room.players[s.reveal.loser]?.name} ramasse ${s.reveal.taken} carte${s.reveal.taken > 1 ? 's' : ''}.`));
+      const cs = el('div', 'row');
+      s.reveal.cards.forEach((c, i) => { const pc = pCard(c, c.r !== s.reveal.rank ? 'bad' : 'good'); pc.classList.add('flip-in'); pc.style.animationDelay = `${i * 0.12}s`; cs.append(pc); });
+      rv.append(cs);
       wrap.append(rv);
     }
-
-    const handBox = el('div', 'hand');
-    [...s.hand].sort((a, b) => a.r - b.r || a.s.localeCompare(b.s)).forEach(c => {
-      const b = pCard(c, sel.has(c.id) ? 'sel' : '', 'button');
-      b.disabled = !myTurn() || (s.pending?.lastCards);
-      b.onclick = () => { if (sel.has(c.id)) sel.delete(c.id); else if (sel.size < 4) sel.add(c.id); else toast('4 cartes maximum'); renderRoom(); };
-      handBox.append(b);
-    });
-    wrap.append(el('div', 'hand-label', `Ta main (${s.hand.length})`), handBox);
-    if (myTurn() && !s.pending?.lastCards) {
-      const play = el('button', 'btn', sel.size ? `Poser ${sel.size} carte${sel.size > 1 ? 's' : ''} en annonçant « ${RANK_NAMES[s.rank]} »` : 'Sélectionne 1 à 4 cartes');
-      play.disabled = !sel.size;
-      play.onclick = () => { socket.emit('move', { type: 'play', ids: [...sel] }); sel.clear(); };
-      wrap.append(play);
+    const mine = myTurn() && !s.pending?.lastCards;
+    wrap.append(el('div', 'table-help' + (mine ? ' mine' : ''), mine ? `👉 À toi : pose 1 à 4 cartes en annonçant « ${RANK_NAMES[s.rank]} » (tu peux bluffer 😏)` : room.status === 'playing' ? `${room.players[s.turn]?.name} doit annoncer « ${RANK_NAMES[s.rank]} »…` : ''));
+    if (mi !== -1) {
+      const cards = [...s.hand].sort((a, b) => a.r - b.r || a.s.localeCompare(b.s));
+      const n = cards.length, many = n > 10, spread = many ? 0 : Math.min(4, 44 / Math.max(n, 1));
+      // Beaucoup de cartes : deux rangées faciles à toucher plutôt qu'un éventail trop serré
+      const handBox = el('div', 'hand ' + (many ? 'rows' : 'fan') + (mine ? ' active' : ''));
+      handBox.id = 'myHand';
+      if (!many) requestAnimationFrame(() => fitHand(handBox));
+      cards.forEach((c, i) => {
+        const b = pCard(c, sel.has(c.id) ? 'sel' : '', 'button');
+        const off = i - (n - 1) / 2;
+        b.style.setProperty('--rot', `${off * spread}deg`);
+        b.style.setProperty('--lift', `${Math.abs(off) * Math.abs(off) * 0.4}px`);
+        if (c.r === s.rank) b.classList.add('match');
+        b.disabled = !mine;
+        b.onclick = () => { FX.play('click'); if (sel.has(c.id)) sel.delete(c.id); else if (sel.size < 4) sel.add(c.id); else toast('4 cartes maximum'); renderRoom(); };
+        handBox.append(b);
+      });
+      wrap.append(el('div', 'hand-label', `Ta main · ${n} carte${n > 1 ? 's' : ''}`), handBox);
+      if (mine) {
+        const play = el('button', 'btn big-action', sel.size ? `Poser ${sel.size} carte${sel.size > 1 ? 's' : ''} en annonçant « ${RANK_NAMES[s.rank]} »` : 'Sélectionne 1 à 4 cartes');
+        play.disabled = !sel.size;
+        play.onclick = () => { socket.emit('move', { type: 'play', ids: [...sel] }); sel.clear(); };
+        wrap.append(play);
+      }
     }
     board.append(wrap);
   },
@@ -412,7 +485,8 @@ const RENDER = {
   pipopipette(board, s) {
     const n = s.n, size = 2 * n + 1;
     const wrap = el('div'); wrap.style.display = 'flex'; wrap.style.flexDirection = 'column'; wrap.style.alignItems = 'center'; wrap.style.gap = '10px';
-    const g = el('div', 'dots');
+    const g = el('div', 'dots' + (myTurn() ? ' my-turn' : ''));
+    g.style.setProperty('--me', colorOf(myIdx()));
     g.style.gridTemplateColumns = Array.from({ length: size }, (_, i) => (i % 2 ? 'var(--g)' : '12px')).join(' ');
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const r = y >> 1, c = x >> 1;
@@ -421,13 +495,13 @@ const RENDER = {
       else if (x % 2 === 0) g.append(line('v', r, c, s.v[r][c]));
       else {
         const owner = s.boxes[r][c];
-        const b = el('div', 'box', owner === null ? '' : room.players[owner]?.name[0].toUpperCase() || '');
+        const b = el('div', 'box', owner === null ? '' : room.players[owner]?.name[0].toUpperCase() || ''); b.dataset.rc = `${r}-${c}`;
         if (owner !== null) b.style.background = colorOf(owner) + '55';
         g.append(b);
       }
     }
     function line(kind, r, c, v) {
-      const b = el('button', kind);
+      const b = el('button', kind); b.dataset.rc = `${r}-${c}`;
       if (v !== null) b.style.background = colorOf(v);
       b.disabled = !myTurn() || v !== null;
       b.onclick = () => socket.emit('move', { kind, r, c });
@@ -500,6 +574,10 @@ function poolFrame(now) {
   if (pool.anim) {
     const f = pool.anim.frames, i = Math.max(0, Math.floor((now - pool.anim.start) / 1000 * 100));
     if (i >= f.length) { pool.anim = null; renderRoom(); return; }
+    if (!pool.anim.sounded) { pool.anim.sounded = true; FX.play('hit'); }
+    const prevI = pool.anim.lastI ?? 0;
+    for (let k = 0; k < s.balls.length; k++) if (f[i][2 * k] === -1 && f[prevI][2 * k] !== -1) FX.play('pocket');
+    pool.anim.lastI = i;
     pos = s.balls.map((b, k) => ({ n: b.n, x: f[i][2 * k], y: f[i][2 * k + 1], in: f[i][2 * k] === -1 }));
   }
   if (pool.drag) Object.assign(pos[0], { x: pool.drag.x, y: pool.drag.y, in: false });
@@ -766,3 +844,199 @@ async function loadLeaderboard() {
   }
   renderMe(); loadLeaderboard();
 })();
+
+// ================== TABLE DES JEUX DE CARTES ==================
+let prevCouleursHand = null;
+// Les autres joueurs sont assis autour du tapis, dans l'ordre du jeu ; moi en bas.
+function cardTable(s, { glow, seatExtra } = {}) {
+  const n = room.players.length, me = myIdx();
+  const table = el('div', 'ctable');
+  const felt = el('div', 'felt');
+  if (glow) felt.style.setProperty('--glow', glow);
+  const center = el('div', 'table-center');
+  felt.append(center);
+  table.append(felt);
+  const base = me === -1 ? 0 : me;
+  const others = [];
+  for (let k = 1; k < n; k++) others.push((base + k) % n);
+  if (me === -1) others.unshift(0); // spectateur : tout le monde autour
+  const seats = {};
+  others.forEach((p, k) => {
+    const ang = Math.PI + ((k + 1) * Math.PI) / (others.length + 1);
+    const seat = makeSeat(s, p);
+    seat.style.left = `${50 + 45 * Math.cos(ang)}%`;
+    seat.style.top = `${52 + 46 * Math.sin(ang)}%`;
+    seatExtra?.(seat, p);
+    table.append(seat); seats[p] = seat;
+  });
+  if (me !== -1) {
+    const mySeat = makeSeat(s, me); mySeat.classList.add('me');
+    seatExtra?.(mySeat, me);
+    table.append(mySeat); seats[me] = mySeat;
+  }
+  return { table, center, seats };
+}
+function makeSeat(s, p) {
+  const pl = room.players[p];
+  const seat = el('div', 'seat'); seat.dataset.p = p;
+  if (room.status === 'playing' && s.turn === p) seat.classList.add('turn');
+  if (room.status === 'over' && s.winner === p) seat.classList.add('winner');
+  const av = avatarEl(pl, pl?.color); if (pl?.bot) av.textContent = '🤖';
+  av.classList.add('seat-av');
+  const name = el('div', 'seat-name', pl?.name || '?');
+  const fan = el('div', 'seat-fan');
+  const cnt = s.counts?.[p] ?? 0;
+  for (let i = 0; i < Math.min(cnt, 8); i++) {
+    const b = el('i', 'mini-back'); b.style.setProperty('--i', i - (Math.min(cnt, 8) - 1) / 2); fan.append(b);
+  }
+  fan.append(el('span', 'seat-count', cnt));
+  seat.append(av, name, fan);
+  if (room.status === 'playing' && s.turn === p) seat.append(el('div', 'seat-turn', p === myIdx() ? 'À toi !' : 'Son tour'));
+  return seat;
+}
+const seatEl = p => document.querySelector(`.seat[data-p="${p}"]`);
+const handOrSeat = p => (p === myIdx() ? document.getElementById('myHand') || seatEl(p) : seatEl(p));
+
+// ================== ANIMATIONS APRÈS AFFICHAGE ==================
+const ANIM = {
+  couleurs(prev, s) {
+    if (!prev || prev.seq === s.seq) return;
+    let t = 0;
+    for (const e of s.events) {
+      if (e.type === 'play') {
+        const top = document.querySelector('.discard .top');
+        if (top) top.style.opacity = '0';
+        const a = FX.fly(handOrSeat(e.p), top || document.querySelector('.discard'), () => uCard(e.card), { rotate: ((e.card.id * 47) % 30) - 15, dur: 420 });
+        FX.play('card');
+        if (a) a.finished.then(() => { if (top) { top.style.opacity = ''; FX.pop(top); } }).catch(() => {});
+        else if (top) top.style.opacity = '';
+        if (e.color) setTimeout(() => { FX.pop(document.querySelector('.color-chip')); FX.bubble(document.querySelector('.color-chip'), { r: 'Rouge !', j: 'Jaune !', v: 'Vert !', b: 'Bleu !' }[e.color], 'c-' + e.color); }, 450);
+        t = 450;
+      } else if (e.type === 'draw') {
+        const target = handOrSeat(e.p);
+        for (let i = 0; i < e.n; i++) FX.fly(document.querySelector('.deck'), target, () => el('div', 'ucard back fly-back'), { delay: t + i * 140, dur: 380, scaleFrom: 0.9 });
+        setTimeout(() => FX.play(e.penalty ? 'penalty' : 'draw'), t);
+        if (e.penalty) setTimeout(() => {
+          FX.bubble(seatEl(e.p), `+${e.n} 😱`, 'bad'); FX.shake(seatEl(e.p));
+          if (e.p === myIdx()) { FX.banner(`+${e.n} cartes pour toi ! 😱`, 'bad', 1100); FX.vibrate([60, 40, 60]); }
+        }, t + 100);
+        else if (e.p !== myIdx()) setTimeout(() => FX.bubble(seatEl(e.p), 'pioche…'), t);
+        t += 200 + e.n * 140;
+      } else if (e.type === 'skip') {
+        setTimeout(() => FX.bubble(seatEl(e.p), '⊘ passe son tour', 'bad'), t);
+      } else if (e.type === 'reverse') {
+        setTimeout(() => { FX.bubble(document.querySelector('.dir-ring'), '⇄ Sens inversé !'); FX.pop(document.querySelector('.dir-ring')); }, t);
+      } else if (e.type === 'pass') {
+        if (e.p !== myIdx()) setTimeout(() => FX.bubble(seatEl(e.p), 'passe'), t);
+      } else if (e.type === 'last') {
+        setTimeout(() => { FX.bubble(seatEl(e.p), '🔔 Plus qu’une carte !', 'gold'); FX.play('turn'); }, t + 200);
+      }
+    }
+  },
+  menteur(prev, s) {
+    if (!prev || prev.seq === s.seq) return;
+    for (const e of s.events) {
+      if (e.type === 'play') {
+        for (let i = 0; i < e.n; i++) FX.fly(handOrSeat(e.p), document.querySelector('.pile'), () => el('div', 'pcard back fly-back'), { delay: i * 120, dur: 400, rotate: (i * 37 % 24) - 12 });
+        FX.play('card');
+        if (e.p !== myIdx()) FX.bubble(seatEl(e.p), `${e.n} × ${RANK_NAMES[e.rank]} !`);
+      } else if (e.type === 'challenge') {
+        FX.banner(e.liar ? '🤥 MENTEUR !' : '😇 Il disait vrai !', e.liar ? 'bad' : 'good', 1300);
+        FX.play(e.liar ? 'liar' : 'truth');
+        FX.bubble(seatEl(e.by), '« Menteur ! »', 'bad');
+        const k = Math.min(e.taken, 8);
+        for (let i = 0; i < k; i++) FX.fly(document.querySelector('.pile') || document.querySelector('.table-center'), handOrSeat(e.loser), () => el('div', 'pcard back fly-back'), { delay: 900 + i * 90, dur: 420 });
+        setTimeout(() => { FX.bubble(seatEl(e.loser), `+${e.taken} carte${e.taken > 1 ? 's' : ''}`, 'bad'); FX.shake(seatEl(e.loser)); if (e.loser === myIdx()) FX.vibrate([60, 40, 60]); }, 1000);
+      }
+    }
+  },
+  morpion(prev, s) {
+    if (!prev) return;
+    s.board.forEach((v, i) => { if (v !== null && prev.board[i] === null) { const c = document.querySelectorAll('.ttt button')[i]; c?.classList.add('new'); FX.play('place'); } });
+  },
+  puissance4(prev, s) {
+    if (!prev || !s.last || JSON.stringify(prev.last) === JSON.stringify(s.last)) return;
+    const [r, c] = s.last;
+    const cell = document.querySelectorAll('.c4 .cell')[r * 7 + c];
+    if (!cell) return;
+    const h = cell.getBoundingClientRect().height + 6;
+    cell.animate([{ transform: `translateY(${-(r + 1) * h}px)` }, { transform: 'translateY(0)', offset: 0.7 }, { transform: 'translateY(-12px)', offset: 0.85 }, { transform: 'translateY(0)' }],
+      { duration: 260 + r * 70, easing: 'ease-in' }).finished.then(() => FX.play('place')).catch(() => {});
+  },
+  pipopipette(prev, s) {
+    if (!prev) return;
+    let closed = false;
+    for (const k of ['h', 'v']) s[k].forEach((row, r) => row.forEach((v, c) => {
+      if (v !== null && prev[k][r][c] === null) document.querySelector(`.dots .${k}[data-rc="${r}-${c}"]`)?.classList.add('new');
+    }));
+    s.boxes.forEach((row, r) => row.forEach((v, c) => {
+      if (v !== null && prev.boxes[r][c] === null) { const b = document.querySelector(`.dots .box[data-rc="${r}-${c}"]`); b?.classList.add('new'); closed = true; }
+    }));
+    FX.play(closed ? 'capture' : 'place');
+  },
+  dames(prev, s) {
+    if (!prev || !s.last || JSON.stringify(prev.last) === JSON.stringify(s.last)) return;
+    const sq = id => document.querySelector(`.checkers .sq[data-id="${id}"]`);
+    const path = [s.last.from, ...s.last.path];
+    const dest = sq(path[path.length - 1]), piece = dest?.querySelector('.piece');
+    if (!piece) return;
+    const r0 = dest.getBoundingClientRect();
+    const frames = path.map(id => { const r = sq(id).getBoundingClientRect(); return { transform: `translate(${r.left - r0.left}px, ${r.top - r0.top}px) scale(1.15)` }; });
+    frames[frames.length - 1].transform = 'translate(0, 0) scale(1)';
+    piece.style.zIndex = 5;
+    piece.animate(frames, { duration: 260 * (path.length - 1) + 120, easing: 'ease-in-out' });
+    // pièces prises : elles s'effacent
+    s.last.cap.forEach((id, i) => {
+      const cell = sq(id); if (!cell) return;
+      const ghost = el('div', 'piece ghost ' + (prev.board[Math.floor(id / 10)][id % 10]?.p === 0 ? 'white' : 'black'));
+      cell.append(ghost);
+      ghost.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.2) rotate(90deg)' }], { duration: 300, delay: 260 * (i + 1), fill: 'forwards' });
+    });
+    FX.play(s.last.cap.length ? 'capture' : 'place');
+  },
+};
+
+// ================== EFFETS DE TOUR ET DE FIN DE PARTIE ==================
+function roomEffects(prev, r) {
+  const sameRoom = prev && prev.code === r.code;
+  const me = r.players.findIndex(p => p.id === socket.id);
+  const turnNow = r.status === 'playing' && r.state?.turn === me;
+  const turnBefore = sameRoom && prev.status === 'playing' && prev.state?.turn === me;
+  document.title = turnNow ? '🔔 À toi ! · Partiz' : 'Partiz — mini-jeux entre potes';
+  if (turnNow && !turnBefore) {
+    FX.play('turn'); FX.banner('🎯 À toi de jouer !', 'turn', 1000);
+    FX.vibrate(80);
+  }
+  if (!turnNow && turnBefore) FX.clearBanners('turn');
+  if (sameRoom && prev.status === 'playing' && r.status === 'over') {
+    const s = r.state;
+    setTimeout(() => {
+      if (s.draw) { FX.banner('🤝 Match nul !', 'good', 1800); FX.play('truth'); }
+      else if (s.winner === me) { FX.banner('🏆 Victoire !', 'win', 2000); FX.play('win'); FX.confetti(); FX.vibrate([80, 60, 160]); }
+      else if (me !== -1) { FX.banner('😢 Perdu…', 'bad', 1600); FX.play('lose'); }
+      else FX.banner(`🏆 ${r.players[s.winner]?.name} gagne !`, 'good', 1600);
+    }, r.game.id === 'billard' && s.shot ? (s.shot.frames.length / 100) * 1000 : 700);
+  }
+  if (sameRoom && prev.state && r.state && ANIM[r.game.id]) {
+    try { ANIM[r.game.id](prev.state, r.state); } catch (e) { console.error(e); }
+  }
+}
+
+// ---------- Bouton son ----------
+(() => {
+  const b = $('muteBtn');
+  const upd = () => { b.textContent = FX.isMuted() ? '🔇' : '🔊'; b.title = FX.isMuted() ? 'Activer le son' : 'Couper le son'; };
+  b.onclick = () => { FX.setMuted(!FX.isMuted()); upd(); if (!FX.isMuted()) FX.play('turn'); };
+  upd();
+})();
+
+// Ajuste le chevauchement des cartes à la largeur réellement disponible ;
+// si même serrées elles ne tiennent pas, la main passe sur plusieurs rangées.
+function fitHand(hand) {
+  const cards = hand.children, n = cards.length;
+  if (!n || !hand.isConnected) return;
+  const w = cards[0].offsetWidth, avail = hand.parentElement.clientWidth - 28;
+  const overlap = Math.min(4, (avail - n * w) / Math.max(n - 1, 1));
+  if (overlap < -w + 18) { hand.classList.remove('fan'); hand.classList.add('rows'); hand.style.setProperty('--overlap', '0px'); [...cards].forEach(c => { c.style.setProperty('--rot', '0deg'); c.style.setProperty('--lift', '0px'); }); return; }
+  hand.style.setProperty('--overlap', `${overlap}px`);
+}

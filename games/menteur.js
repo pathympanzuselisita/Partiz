@@ -17,14 +17,14 @@ module.exports = {
     const deck = shuffle(SUITS.flatMap(s => RANKS.map((_, r) => ({ id: id++, r, s }))));
     const hands = Array.from({ length: n }, () => []);
     deck.forEach((c, i) => hands[(first + i) % n].push(c));
-    return { n, hands, pile: [], rank: 0, turn: first, pending: null, reveal: null, winner: null, draw: false };
+    return { n, hands, pile: [], rank: 0, turn: first, pending: null, reveal: null, winner: null, draw: false, seq: 0, events: [] };
   },
   view(s, me) {
     return {
       n: s.n, turn: s.turn, rank: s.rank, counts: s.hands.map(h => h.length), hand: s.hands[me] || [],
       pileCount: s.pile.length,
       pending: s.pending && { p: s.pending.p, count: s.pending.cards.length, rank: s.pending.rank, lastCards: s.hands[s.pending.p].length === 0 },
-      reveal: s.reveal, winner: s.winner, draw: s.draw,
+      reveal: s.reveal, winner: s.winner, draw: s.draw, seq: s.seq, events: s.events,
     };
   },
   move(s, p, mv) {
@@ -39,10 +39,11 @@ module.exports = {
       s.pile = [];
       s.pending = null;
       s.reveal = { by: p, target: pd.p, cards: pd.cards, rank: pd.rank, liar, loser, taken };
+      s.seq++; s.events = [{ type: 'challenge', by: p, target: pd.p, liar, loser, taken }];
       if (!liar && s.hands[pd.p].length === 0) s.winner = pd.p;
       return { say: liar
-        ? `🤥 {${p}} crie « Menteur ! »… et a raison ! {${pd.p}} ramasse ${taken} cartes.`
-        : `😇 {${p}} crie « Menteur ! »… mais {${pd.p}} disait vrai ! {${p}} ramasse ${taken} cartes.` };
+        ? `🤥 {${p}} crie « Menteur ! »… et a raison ! {${pd.p}} ramasse ${taken} carte${taken > 1 ? 's' : ''}.`
+        : `😇 {${p}} crie « Menteur ! »… mais {${pd.p}} disait vrai ! {${p}} ramasse ${taken} carte${taken > 1 ? 's' : ''}.` };
     }
     if (p !== s.turn) return "Ce n'est pas ton tour !";
     if (mv.type === 'accept') {
@@ -61,6 +62,7 @@ module.exports = {
     s.pile.push(...cards);
     s.pending = { p, cards, rank: s.rank };
     s.reveal = null;
+    s.seq++; s.events = [{ type: 'play', p, n: cards.length, rank: s.rank }];
     const said = plural(cards.length, s.rank);
     s.rank = (s.rank + 1) % 13;
     s.turn = (p + 1) % s.n;
