@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ludipote — mini-jeux entre potes</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="logo">🎲 Ludipote</div>
+    <div class="online"><span class="dot"></span><span id="online">0</span> en ligne</div>
+  </header>
+
+  <!-- ACCUEIL -->
+  <main id="home" class="view">
+    <section class="hero">
+      <h1>Joue en ligne avec tes potes</h1>
+      <p>Choisis un jeu, partage le code du salon, et discute pendant la partie.</p>
+      <label class="name">Ton pseudo
+        <input id="name" maxlength="16" placeholder="Pseudo">
+      </label>
+    </section>
+
+    <section class="join">
+      <input id="code" maxlength="4" placeholder="CODE" autocomplete="off">
+      <button id="joinBtn" class="btn">Rejoindre un salon</button>
+    </section>
+
+    <h2>Jeux</h2>
+    <section id="gameList" class="games"></section>
+  </main>
+
+  <!-- SALON -->
+  <main id="room" class="view hidden">
+    <div class="room-bar">
+      <button id="leaveBtn" class="btn ghost">← Quitter</button>
+      <div class="room-title"><span id="roomGame"></span></div>
+      <button id="copyBtn" class="btn ghost" title="Copier le lien d'invitation">Code : <b id="roomCode"></b> 📋</button>
+    </div>
+
+    <div class="room-grid">
+      <section class="play">
+        <div id="players" class="players"></div>
+        <div id="status" class="status"></div>
+        <div id="board" class="board"></div>
+        <div class="actions">
+          <button id="rematchBtn" class="btn hidden">Rejouer</button>
+          <button id="startBtn" class="btn hidden">▶ Lancer la partie</button>
+        </div>
+        <div class="reacts">
+          <button>👍</button><button>😂</button><button>😮</button><button>😡</button><button>🔥</button><button>GG</button>
+        </div>
+      </section>
+
+      <aside class="chat">
+        <div id="messages" class="messages"></div>
+        <form id="chatForm" class="chat-form">
+          <input id="chatInput" maxlength="200" placeholder="Écris un message…" autocomplete="off">
+          <button class="btn">Envoyer</button>
+        </form>
+      </aside>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="client.js"></script>
+</body>
+</html>

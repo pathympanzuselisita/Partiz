@@ -1,0 +1,6 @@
+// Outils communs aux jeux de cartes
+exports.shuffle = a => {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+};
+exports.next = (s, from, steps = 1) => (((from + s.dir * steps) % s.n) + s.n) % s.n;

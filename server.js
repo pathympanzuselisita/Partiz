@@ -1,0 +1,219 @@
+const path = require('path');
+const http = require('http');
+const express = require('express');
+const { Server } = require('socket.io');
+const GAMES = require('./games');
+
+const rooms = new Map(); // code -> room
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+app.use(express.static(path.join(__dirname, 'public')));
+// Vérification de santé pour l'hébergeur (Render / Fly.io)
+app.get('/api/health', (req, res) => res.json({ ok: true, rooms: rooms.size, online: io.engine.clientsCount }));
+
+const COLORS = ['#ff5d73', '#3fa7ff', '#3ddc84', '#ffb03d', '#b47cff', '#ff7ad9'];
+const minP = g => g.minPlayers || g.players || 2;
+const maxP = g => g.maxPlayers || g.players || 2;
+
+function newCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code;
+  do code = Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  while (rooms.has(code));
+  return code;
+}
+
+function clean(str, max) {
+  return String(str ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+// Chaque joueur reçoit sa propre vue (les cartes des autres restent cachées)
+function publicRoom(room, socketId) {
+  const me = room.players.findIndex(p => p.id === socketId);
+  let state = room.state;
+  if (state && room.game.view) state = room.game.view(state, me);
+  return {
+    code: room.code,
+    game: { id: room.game.id, name: room.game.name, emoji: room.game.emoji, minPlayers: minP(room.game), maxPlayers: maxP(room.game) },
+    isPublic: room.isPublic,
+    status: room.status,
+    host: room.players[0]?.id,
+    players: room.players.map(p => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, rematch: room.rematch.has(p.id) })),
+    state,
+    forfeit: room.forfeit,
+  };
+}
+
+function broadcast(room) {
+  for (const id of io.sockets.adapter.rooms.get(room.code) || []) {
+    io.to(id).emit('room', publicRoom(room, id));
+  }
+}
+
+function system(room, text) {
+  const msg = { system: true, text, at: Date.now() };
+  room.chat.push(msg);
+  if (room.chat.length > 100) room.chat.shift();
+  io.to(room.code).emit('chat', msg);
+}
+
+function startGame(room) {
+  const n = room.players.length;
+  // On alterne qui commence à chaque manche
+  room.state = room.game.init(room.round++ % n, n);
+  room.status = 'playing';
+  room.forfeit = null;
+  room.rematch.clear();
+}
+
+function endIfOver(room) {
+  const s = room.state;
+  if (s.winner === null && !s.draw) return;
+  room.status = 'over';
+  if (s.winner !== null) {
+    room.players[s.winner].wins++;
+    system(room, `🏆 ${room.players[s.winner].name} remporte la manche !`);
+  } else system(room, 'Match nul !');
+}
+
+function joinRoom(socket, room) {
+  if (room.players.length >= maxP(room.game)) return socket.emit('toast', 'Ce salon est complet.');
+  if (room.status !== 'waiting') return socket.emit('toast', 'La partie a déjà commencé.');
+  leaveRoom(socket);
+  room.players.push({ id: socket.id, name: socket.data.name, color: COLORS[room.players.length], wins: 0 });
+  socket.join(room.code);
+  socket.data.room = room.code;
+  socket.emit('chatHistory', room.chat);
+  system(room, `${socket.data.name} a rejoint la partie.`);
+  // Jeux à 2 : la partie démarre dès que le salon est plein
+  if (room.players.length === maxP(room.game)) startGame(room);
+  broadcast(room);
+  broadcastStats();
+}
+
+function leaveRoom(socket) {
+  const room = rooms.get(socket.data.room);
+  socket.data.room = null;
+  if (!room) return;
+  socket.leave(room.code);
+  const idx = room.players.findIndex(p => p.id === socket.id);
+  if (idx === -1) return;
+  const [gone] = room.players.splice(idx, 1);
+  room.rematch.delete(gone.id);
+  if (room.players.length === 0) {
+    rooms.delete(room.code);
+  } else {
+    if (room.status === 'playing') {
+      room.forfeit = gone.name;
+      if (room.players.length === 1) room.players[0].wins++;
+    }
+    room.status = 'waiting';
+    room.state = null;
+    room.players.forEach((p, i) => (p.color = COLORS[i]));
+    system(room, `${gone.name} a quitté la partie.`);
+    broadcast(room);
+  }
+  broadcastStats();
+}
+
+function broadcastStats() {
+  const waiting = {};
+  for (const r of rooms.values()) {
+    if (r.isPublic && r.status === 'waiting' && r.players.length < maxP(r.game)) waiting[r.game.id] = (waiting[r.game.id] || 0) + r.players.length;
+  }
+  io.emit('stats', { online: io.engine.clientsCount, waiting });
+}
+
+io.on('connection', socket => {
+  socket.data.name = `Joueur${Math.floor(Math.random() * 900 + 100)}`;
+  socket.emit('games', Object.values(GAMES).map(g => ({ id: g.id, name: g.name, emoji: g.emoji, minPlayers: minP(g), maxPlayers: maxP(g), tagline: g.tagline })));
+  broadcastStats();
+
+  socket.on('setName', name => {
+    const n = clean(name, 16);
+    if (n) socket.data.name = n;
+  });
+
+  socket.on('create', ({ gameId, isPublic } = {}) => {
+    const game = GAMES[gameId];
+    if (!game) return;
+    const room = { code: newCode(), game, isPublic: !!isPublic, status: 'waiting', players: [], state: null, chat: [], rematch: new Set(), round: 0, forfeit: null };
+    rooms.set(room.code, room);
+    joinRoom(socket, room);
+  });
+
+  socket.on('join', code => {
+    const room = rooms.get(clean(code, 4).toUpperCase());
+    if (!room) return socket.emit('toast', 'Aucun salon avec ce code.');
+    if (room.code === socket.data.room) return;
+    joinRoom(socket, room);
+  });
+
+  socket.on('quick', gameId => {
+    const game = GAMES[gameId];
+    if (!game) return;
+    const room = [...rooms.values()].find(r => r.isPublic && r.game.id === gameId && r.status === 'waiting' && r.players.length < maxP(game) && r.code !== socket.data.room);
+    if (room) joinRoom(socket, room);
+    else socket.emit('quickCreate', gameId);
+  });
+
+  // Jeux à plusieurs : l'hôte lance quand il y a assez de monde
+  socket.on('start', () => {
+    const room = rooms.get(socket.data.room);
+    if (!room || room.status !== 'waiting' || room.players[0]?.id !== socket.id) return;
+    if (room.players.length < minP(room.game)) return socket.emit('toast', `Il faut au moins ${minP(room.game)} joueurs.`);
+    startGame(room);
+    system(room, 'La partie commence !');
+    broadcast(room);
+    broadcastStats();
+  });
+
+  socket.on('move', payload => {
+    const room = rooms.get(socket.data.room);
+    if (!room || room.status !== 'playing') return;
+    const p = room.players.findIndex(pl => pl.id === socket.id);
+    if (p === -1) return;
+    // Certains jeux (ex. le menteur) autorisent des actions hors de son tour
+    if (!room.game.anyTurn && p !== room.state.turn) return socket.emit('toast', "Ce n'est pas ton tour !");
+    const res = room.game.move(room.state, p, payload || {});
+    if (typeof res === 'string') return socket.emit('toast', res);
+    if (res && res.say) system(room, res.say.replace(/\{(\d)\}/g, (_, i) => room.players[i]?.name || '?'));
+    endIfOver(room);
+    broadcast(room);
+  });
+
+  socket.on('rematch', () => {
+    const room = rooms.get(socket.data.room);
+    if (!room || room.status !== 'over') return;
+    room.rematch.add(socket.id);
+    if (room.rematch.size === room.players.length && room.players.length >= minP(room.game)) {
+      startGame(room);
+      system(room, 'Nouvelle manche !');
+    }
+    broadcast(room);
+  });
+
+  socket.on('chat', text => {
+    const room = rooms.get(socket.data.room);
+    const t = clean(text, 200);
+    if (!room || !t) return;
+    const player = room.players.find(p => p.id === socket.id);
+    const msg = { name: socket.data.name, color: player?.color, text: t, at: Date.now() };
+    room.chat.push(msg);
+    if (room.chat.length > 100) room.chat.shift();
+    io.to(room.code).emit('chat', msg);
+  });
+
+  socket.on('react', emoji => {
+    const room = rooms.get(socket.data.room);
+    if (!room || !['👍', '😂', '😮', '😡', '🔥', 'GG'].includes(emoji)) return;
+    io.to(room.code).emit('react', { id: socket.id, emoji });
+  });
+
+  socket.on('leave', () => leaveRoom(socket));
+  socket.on('disconnect', () => { leaveRoom(socket); broadcastStats(); });
+});
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => console.log(`Ludipote en ligne sur http://localhost:${PORT}`));

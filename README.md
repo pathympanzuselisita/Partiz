@@ -1,0 +1,42 @@
+# 🎲 Ludipote
+
+Site de mini-jeux multijoueur en temps réel avec chat (Node.js + Socket.IO).
+
+## Lancer
+    npm install
+    npm start
+Puis ouvrir http://localhost:3000 (dans deux onglets pour tester seul).
+
+## Mettre en ligne
+- **Render** (comme Sniper Arena) : sur render.com, *New > Blueprint*, choisir ce dépôt. Le fichier `render.yaml` fait le reste.
+  L'adresse sera du type `https://ludipote.onrender.com`.
+- **Fly.io** (serveurs à Paris) : `fly launch --no-deploy --copy-config` puis `fly deploy`.
+- Vérification : `/api/health` répond `{"ok":true,...}`.
+
+## Fonctionnalités
+- Partie rapide (matchmaking automatique) ou salon privé avec code / lien d'invitation
+- Chat dans le salon + réactions emoji
+- Compteur de victoires, revanche, joueurs en ligne
+- Logique de jeu côté serveur (anti-triche)
+
+## Jeux
+| Jeu | Joueurs | Notes |
+|---|---|---|
+| Morpion | 2 | |
+| Puissance 4 | 2 | |
+| Pipopipette | 2 | Fermer un carré = rejouer |
+| Dames | 2 | Règles internationales 10×10 : prise obligatoire et majoritaire, dames volantes, rafles |
+| Billard | 2 | « 8 » : pleines contre rayées, fautes, bille en main. Physique simulée par le serveur |
+| Couleurs Folles | 2 à 6 | Jeu de défausse : +2, +4, inversion, passe, joker |
+| Le Menteur | 2 à 6 | Bluff : poser 1 à 4 cartes en annonçant la valeur, n'importe qui peut crier « Menteur ! » |
+
+Les jeux à plusieurs démarrent quand l'hôte clique sur « Lancer la partie ».
+Les captures d'écran sont dans `captures/`.
+
+## Ajouter un jeu
+1. Créer `games/monjeu.js` exportant `{ id, name, emoji, players | minPlayers+maxPlayers, init(premier, nbJoueurs), move(state, joueur, coup) }`.
+   - `move` renvoie un message d'erreur (texte) si le coup est invalide, ou `{ say }` pour écrire dans le chat, et met à jour `turn`, `winner` ou `draw`.
+   - `view(state, joueur)` (optionnel) : ce que voit chaque joueur (pour cacher les cartes des autres).
+   - `anyTurn: true` (optionnel) : autorise des actions hors de son tour.
+2. L'ajouter dans `games/index.js`.
+3. Ajouter une fonction d'affichage `RENDER.monjeu` dans `public/client.js`.

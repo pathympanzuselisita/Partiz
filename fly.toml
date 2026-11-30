@@ -1,0 +1,22 @@
+# Déploiement Fly.io à Paris (région cdg) — alternative à Render pour une latence minimale en France.
+#   fly launch --no-deploy --copy-config      (crée l'application à partir de ce fichier)
+#   fly deploy
+app = "ludipote"
+primary_region = "cdg"
+
+[env]
+  PORT = "3000"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off"   # un serveur de jeu doit rester allumé
+  auto_start_machines = true
+  min_machines_running = 1
+
+[checks.health]
+  type = "http"
+  port = 3000
+  path = "/api/health"
+  interval = "15s"
+  timeout = "2s"

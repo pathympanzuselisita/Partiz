@@ -1,0 +1,15 @@
+# Déploiement Render (Blueprint) : New > Blueprint > sélectionner ce dépôt.
+# Même principe que Sniper Arena. Ludipote ne stocke rien sur disque : l'offre gratuite suffit
+# (le serveur s'endort après 15 min sans visite et met ~1 min à se réveiller ; passer en "starter" pour l'éviter).
+services:
+  - type: web
+    name: ludipote
+    runtime: node
+    region: frankfurt        # Europe ; la région d'un service ne se modifie pas après sa création
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
