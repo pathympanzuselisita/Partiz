@@ -12,7 +12,7 @@ const ROLES = {
   garde: { name: 'Garde', icon: '🛡️', team: 'village', desc: 'Chaque nuit, protège un joueur de toutes les morts de la nuit. Jamais le même joueur deux nuits de suite.' },
   chasseur: { name: 'Chasseur', icon: '🏹', team: 'village', desc: 'Si tu meurs, tu tires une dernière balle et emportes quelqu’un avec toi.' },
   cupidon: { name: 'Cupidon', icon: '💘', team: 'village', desc: 'La première nuit, désigne deux amoureux. Si l’un meurt, l’autre meurt de chagrin. S’ils sont les deux derniers, ils gagnent ensemble.' },
-  petitefille: { name: 'Petite Fille', icon: '👧', team: 'village', desc: 'La nuit, tu espionnes la meute : tu lis ce que les loups se disent… sans savoir qui parle.' },
+  petitefille: { name: 'Petite Fille', icon: '👧', team: 'village', desc: 'Pendant le tour des loups, entrouvre ton rideau pour lire la meute (sans savoir qui parle) et peut-être reconnaître un loup… mais les loups voient le rideau bouger et peuvent te repérer !' },
   assassin: { name: 'Assassin', icon: '🗡️', team: 'solo', desc: 'Tu gagnes seul. Chaque nuit, tu tues quelqu’un (la Sorcière ne peut pas le sauver, le Garde si). Les loups ne peuvent pas te dévorer.' },
   pyromane: { name: 'Pyromane', icon: '🔥', team: 'solo', desc: 'Tu gagnes seul. Chaque nuit, arrose d’huile 1 ou 2 joueurs… ou allume ton briquet (une seule fois) : tous les arrosés brûlent.' },
 };
@@ -21,6 +21,9 @@ const SPECIAL = ['voyante', 'sorciere', 'garde', 'chasseur', 'cupidon', 'petitef
 const SOLO = ['assassin', 'pyromane'];
 const NIGHT_ORDER = ['cupidon', 'voyante', 'garde', 'loups', 'assassin', 'pyromane', 'sorciere'];
 const MAX_NIGHTS = 20;
+// Petite Fille : risque d'être repérée (20 % la 1re fois, +15 % à chaque nuit d'espionnage), chance de reconnaître un loup
+const PEEK_RISK = k => Math.min(0.8, 0.2 + 0.15 * k);
+const PEEK_GLIMPSE = 0.3;
 // LG_SPEED (ex. 0.2) accélère les parties pour les tests.
 const SPEED = Math.max(0.05, Math.min(1, +process.env.LG_SPEED || 1));
 const now = () => Date.now();
@@ -80,7 +83,27 @@ function startNight(s) {
 function goStep(s, step) {
   s.step = step; s.deadline = now() + s.T.step; s.wolfVotes = {}; s.seq++;
 }
+// Fin du tour des loups : la Petite Fille qui a espionné est-elle repérée ? a-t-elle reconnu un loup ?
+function resolvePeek(s) {
+  const pf = holder(s, 'petitefille');
+  if (pf === -1 || !s.peek.open) { s.peek.open = false; return; }
+  const risk = PEEK_RISK(s.peek.count);
+  s.peek.count++; s.peek.open = false;
+  const wolves = alive(s).filter(i => isWolf(s, i));
+  const unknown = wolves.filter(w => !s.seen[pf]?.[w]);
+  if (unknown.length && Math.random() < PEEK_GLIMPSE) {
+    const w = unknown[Math.floor(Math.random() * unknown.length)];
+    (s.seen[pf] ||= {})[w] = true;
+    priv(s, pf, `👀 Par la fente du rideau, tu as reconnu ${nameOf(w)} : c'est un Loup-Garou !`);
+  }
+  if (!s.spotted && Math.random() < risk) {
+    s.spotted = true;
+    priv(s, pf, '😱 Un loup t’a vue derrière ton rideau ! La meute sait maintenant qui tu es…');
+    wolves.forEach(w => { priv(s, w, `👀 La meute a repéré la Petite Fille derrière son rideau : c'est ${nameOf(pf)} !`); (s.seen[w] ||= {})[pf] = true; });
+  }
+}
 function nextStep(s) {
+  if (s.step === 'loups') resolvePeek(s);
   const i = s.steps.indexOf(s.step);
   if (i + 1 < s.steps.length) goStep(s, s.steps[i + 1]);
   else dawn(s);
@@ -222,6 +245,7 @@ module.exports = {
       phase: 'night', step: null, night: 0, deadline: null, steps: [], turn: -1,
       lovers: null, potions: { life: true, death: true }, victim: null, saved: false, poisoned: null,
       guarded: null, lastGuard: null, stabbed: null, doused: [], lighter: true, ignite: false,
+      peek: { open: false, count: 0 }, spotted: false,
       seen: {}, wolfVotes: {}, votes: {}, skip: [], hunter: null, hunterQueue: [], deaths: [], after: 'day',
       log: [], priv: {}, winner: null, winners: null, draw: false, seq: 0,
       // ordre fixe (et non celui de la distribution, qui révélerait qui a quel rôle)
@@ -261,6 +285,7 @@ module.exports = {
     if (wolf && s.step === 'loups') v.wolfTarget = wolfChoice({ wolfVotes: s.wolfVotes });
     if (myRole === 'garde' || dead) v.lastGuard = s.lastGuard;
     if (myRole === 'pyromane' || dead) { v.doused = s.doused.filter(i => s.alive[i]); v.lighter = s.lighter; }
+    if (myRole === 'petitefille' || dead) { v.peeking = s.peek.open; v.peekRisk = Math.round(PEEK_RISK(s.peek.count) * 100); v.spotted = s.spotted; }
     return v;
   },
 
@@ -272,6 +297,14 @@ module.exports = {
 
     if (s.phase === 'night') {
       const role = s.roles[p];
+      // La Petite Fille entrouvre / referme son rideau pendant le tour des loups
+      if (mv.type === 'peek') {
+        if (role !== 'petitefille' || s.step !== 'loups') return 'Tu ne peux espionner que pendant le tour des loups.';
+        const open = !!mv.open;
+        if (open && !s.peek.open) alive(s).filter(i => isWolf(s, i)).forEach(w => priv(s, w, '👀 Un rideau a bougé dans le village… quelqu\u2019un vous espionne !'));
+        s.peek.open = open; s.seq++;
+        return;
+      }
       const mine = s.step === 'loups' ? role === 'loup' : role === s.step;
       if (!mine) return 'Ce n’est pas ton tour, tu dors 😴';
       if (s.step === 'cupidon') {
@@ -381,7 +414,7 @@ module.exports = {
     if (channel === 'dead') return deadOrSpec ? 'full' : false;
     if (channel === 'wolves') {
       if (deadOrSpec || isWolf(s, q)) return 'full';
-      if (s.roles[q] === 'petitefille' && s.phase === 'night') return 'anon';
+      if (s.roles[q] === 'petitefille' && s.phase === 'night' && s.step === 'loups' && s.peek.open) return 'anon';
       return false;
     }
     return false;

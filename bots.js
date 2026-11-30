@@ -239,6 +239,11 @@ function menteurChallenge(v, me) {
 }
 
 // ---------- Loup-Garou ----------
+// La Petite Fille ouvre son rideau (pas d'action obligatoire : appelée à part par le serveur)
+function loupgarouPeek(v) {
+  if (v.myRole !== 'petitefille' || v.phase !== 'night' || v.step !== 'loups' || v.peeking || v.spotted) return null;
+  return Math.random() < Math.max(0.15, 0.7 - v.peekRisk / 100) ? { type: 'peek', open: true } : null;
+}
 function loupgarou(v, me) {
   const alive = v.alive.map((x, i) => (x ? i : -1)).filter(i => i >= 0);
   const others = alive.filter(i => i !== me);
@@ -249,6 +254,8 @@ function loupgarou(v, me) {
     if (v.step === 'voyante') { const unknown = others.filter(i => v.roles[i] === null); return unknown.length ? { type: 'act', target: rand(unknown) } : { type: 'pass' }; }
     if (v.step === 'loups') {
       const prey = others.filter(i => v.roles[i] !== 'loup');
+      const girl = prey.find(i => v.roles[i] === 'petitefille');
+      if (girl !== undefined && Math.random() < 0.8) return { type: 'act', target: girl }; // repérée !
       // suit le choix déjà fait par la meute, sinon choisit
       const t = v.wolfTarget != null && prey.includes(v.wolfTarget) && Math.random() < 0.85 ? v.wolfTarget : rand(prey);
       return { type: 'act', target: t };
@@ -300,4 +307,4 @@ function loupgarouTalk(v, me, channel) {
 }
 
 const AI = { loupgarou, morpion, puissance4: p4, pipopipette, dames, billard, billard2: billard, couleurs, menteur: menteurTurn };
-module.exports = { AI, NAMES, menteurChallenge, loupgarouTalk };
+module.exports = { AI, NAMES, menteurChallenge, loupgarouTalk, loupgarouPeek };

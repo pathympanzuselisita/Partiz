@@ -4,7 +4,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const GAMES = require('./games');
 const db = require('./db');
-const { AI, NAMES: BOT_NAMES, menteurChallenge, loupgarouTalk } = require('./bots');
+const { AI, NAMES: BOT_NAMES, menteurChallenge, loupgarouTalk, loupgarouPeek } = require('./bots');
 
 const rooms = new Map(); // code -> room
 const app = express();
@@ -269,6 +269,15 @@ function scheduleBots(room) {
         const err = applyMove(room, i, mv);
         if (err) console.error(`Bot ${room.game.id} :`, err, JSON.stringify(mv));
       }, ranges[0] + Math.random() * (ranges[1] - ranges[0])));
+    }
+    // Bot Petite Fille : entrouvre parfois son rideau pendant le tour des loups
+    if (room.game.id === 'loupgarou' && s.phase === 'night' && s.step === 'loups' && room.peekSeq !== s.night) {
+      const pf = s.roles.findIndex((r, i) => r === 'petitefille' && s.alive[i] && room.players[i]?.bot);
+      if (pf !== -1) {
+        room.peekSeq = s.night;
+        const mv = loupgarouPeek(view(pf));
+        if (mv) setTimeout(() => { if (rooms.get(room.code) === room && room.state === s && s.step === 'loups') applyMove(room, pf, mv); }, 800 + Math.random() * 2500);
+      }
     }
     // Les bots discutent un peu (une fois par étape)
     if (room.game.id === 'loupgarou' && room.talkSeq !== s.seq && (ph === 'day' || (ph === 'night' && s.step === 'loups'))) {

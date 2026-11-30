@@ -1225,7 +1225,7 @@ const LG_ROLES = {
   sorciere: ['🧪', 'Sorcière', 'Potion de vie pour sauver la victime des loups, potion de mort pour éliminer quelqu’un. Une fois chacune.'],
   chasseur: ['🏹', 'Chasseur', 'Si tu meurs, tu tires une dernière balle.'],
   cupidon: ['💘', 'Cupidon', 'La 1re nuit, désigne deux amoureux : si l’un meurt, l’autre aussi.'],
-  petitefille: ['👧', 'Petite Fille', 'La nuit, tu lis ce que se disent les loups… sans savoir qui parle.'],
+  petitefille: ['👧', 'Petite Fille', 'Pendant le tour des loups, entrouvre ton rideau pour les espionner… mais attention à ne pas te faire repérer !'],
   garde: ['🛡️', 'Garde', 'Chaque nuit, protège un joueur de toutes les morts. Jamais le même deux nuits de suite.'],
   assassin: ['🗡️', 'Assassin', 'Tu gagnes seul. Chaque nuit, tu tues quelqu\u2019un. Les loups ne peuvent pas te dévorer.'],
   pyromane: ['🔥', 'Pyromane', 'Tu gagnes seul. Arrose d\u2019huile 1 ou 2 joueurs par nuit, puis allume ton briquet (une seule fois) !'],
@@ -1257,6 +1257,7 @@ RENDER.loupgarou = (board, s) => {
   const title = { night: `🌙 Nuit ${s.night}`, day: `☀️ Jour ${s.night}`, vote: '⚖️ Vote du village', hunter: '🏹 Le Chasseur', end: '🏁 Fin de la partie' }[s.phase];
   sky.append(el('div', 'lg-title', title));
   if (night) sky.append(el('div', 'lg-step', LG_STEPS[s.step] || ''));
+  if (night && s.peeking) sky.append(el('div', 'peek-tag', '👀 Ton rideau est entrouvert'));
   if (s.deadline) { const c = el('div', 'lg-timer'); c.dataset.deadline = s.deadline; sky.append(c); }
   if (s.composition) {
     const comp = el('div', 'lg-comp');
@@ -1351,7 +1352,16 @@ RENDER.loupgarou = (board, s) => {
     if (s.potions.death) btn(lg.witch.kill != null ? `☠️ ${lgName(lg.witch.kill)}` : lg.witch.picking ? 'Touche une maison…' : '☠️ Potion de mort', lg.witch.kill != null ? '' : 'ghost', () => { lg.witch.picking = !lg.witch.picking; lg.witch.kill = null; renderRoom(); });
     btn('Valider', '', () => socket.emit('move', { type: 'witch', save: lg.witch.save, kill: lg.witch.kill }));
   }
-  else if (night) help = myRole === 'petitefille' ? '👧 Tu espionnes la meute : leurs messages apparaissent dans le chat… sans leurs noms.' : '😴 Tu dors… Attends que le jour se lève.';
+  else if (night && myRole === 'petitefille' && s.step === 'loups') {
+    if (s.peeking) {
+      help = `👀 Rideau entrouvert : tu lis la meute dans le chat (sans leurs noms) et tu pourrais reconnaître un loup… Risque d'être repérée : ${s.peekRisk} %`;
+      btn('🙈 Refermer le rideau', 'ghost', () => socket.emit('move', { type: 'peek', open: false }));
+    } else {
+      help = s.spotted ? '😱 La meute sait déjà qui tu es… Tu peux quand même espionner.' : `🪟 Les loups rôdent… Entrouvrir le rideau ? Risque d'être repérée : ${s.peekRisk} %`;
+      btn('👀 Entrouvrir le rideau', 'peek', () => socket.emit('move', { type: 'peek', open: true }));
+    }
+  }
+  else if (night) help = myRole === 'petitefille' ? '👧 Ton rideau est fermé. Tu pourras espionner pendant le tour des loups.' : '😴 Tu dors… Attends que le jour se lève.';
   else if (s.phase === 'day') { help = '💬 Débattez dans le chat. Qui est louche ?'; const b = btn(s.skipped ? `⏩ En attente (${s.skip}/${s.alive.filter(Boolean).length})` : `⏩ Passer au vote (${s.skip}/${s.alive.filter(Boolean).length})`, 'ghost', () => socket.emit('move', { type: 'skip' })); b.disabled = s.skipped; }
   else if (s.phase === 'vote') help = s.votes[me] != null ? `🗳️ Tu as voté contre ${lgName(s.votes[me])}. Tu peux changer d'avis.` : '⚖️ Touche la maison du joueur à éliminer.';
   else if (s.phase === 'hunter') help = s.toAct ? '🏹 Touche la maison de celui que tu emportes avec toi !' : `🏹 ${lgName(s.hunter)} choisit sa cible…`;
