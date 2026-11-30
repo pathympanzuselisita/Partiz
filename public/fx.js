@@ -20,16 +20,31 @@ const FX = (() => {
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur + 0.02);
   }
-  function noise(dur = 0.15, { vol = 0.12, delay = 0, freq = 1800 } = {}) {
+  function noise(dur = 0.15, { vol = 0.12, delay = 0, freq = 1800, type = 'bandpass', q = 1 } = {}) {
     if (muted) return;
     const a = ac(); if (!a) return;
     const t = a.currentTime + delay, buf = a.createBuffer(1, a.sampleRate * dur, a.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
     const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
-    f.type = 'bandpass'; f.frequency.value = freq; g.gain.value = vol;
+    f.type = type; f.frequency.value = freq; f.Q.value = q; g.gain.value = vol;
     src.buffer = buf; src.connect(f).connect(g).connect(a.destination); src.start(t);
   }
+  // Billard : « clac » de deux billes, « toc » de la queue, bande, poche
+  const ballClack = v => {
+    const k = 0.25 + 0.75 * v;
+    tone(1900 + Math.random() * 500, 0.045, { type: 'sine', vol: 0.32 * k });
+    tone(3900 + Math.random() * 600, 0.02, { type: 'triangle', vol: 0.12 * k });
+    noise(0.025, { vol: 0.35 * k, freq: 4200, type: 'highpass' });
+  };
   const SOUNDS = {
+    ball: v => ballClack(v ?? 0.6),
+    cue: v => { const k = 0.3 + 0.7 * (v ?? 0.6); tone(820, 0.05, { type: 'triangle', vol: 0.3 * k }); tone(260, 0.07, { type: 'sine', vol: 0.25 * k }); noise(0.04, { vol: 0.25 * k, freq: 1500 }); },
+    cushion: v => { const k = 0.25 + 0.75 * (v ?? 0.5); tone(150, 0.09, { type: 'sine', vol: 0.35 * k, slide: -60 }); noise(0.06, { vol: 0.18 * k, freq: 380, type: 'lowpass' }); },
+    drop: () => {
+      tone(110, 0.22, { type: 'sine', vol: 0.4, slide: -50 });
+      noise(0.1, { vol: 0.15, freq: 600, type: 'lowpass' });
+      [0.08, 0.15, 0.21].forEach((d, i) => tone(1300 - i * 250, 0.03, { type: 'triangle', vol: 0.1 / (i + 1), delay: d }));
+    },
     turn: () => { tone(660, 0.12, { type: 'triangle' }); tone(990, 0.18, { type: 'triangle', delay: 0.11 }); },
     click: () => tone(520, 0.05, { type: 'square', vol: 0.06 }),
     place: () => { tone(320, 0.07, { type: 'triangle', vol: 0.2 }); noise(0.05, { vol: 0.05, freq: 3000 }); },
@@ -46,7 +61,7 @@ const FX = (() => {
     howl: () => { tone(320, 1.1, { type: 'sine', vol: 0.12, slide: 260 }); tone(330, 1.0, { type: 'triangle', vol: 0.05, delay: 0.05, slide: 240 }); },
     levelup: () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.16, { type: 'square', delay: i * 0.08, vol: 0.08 })),
   };
-  const play = name => { try { SOUNDS[name]?.(); } catch {} };
+  const play = (name, v) => { try { SOUNDS[name]?.(v); } catch {} };
   const setMuted = m => { muted = m; try { localStorage.setItem('partiz-muted', m ? '1' : '0'); } catch {} };
 
   // ---------- Confettis ----------

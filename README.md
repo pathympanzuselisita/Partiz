@@ -36,7 +36,7 @@ Puis ouvrir http://localhost:3000 (dans deux onglets pour tester seul).
 | Couleurs Folles | 2 à 6 | Jeu de défausse : +2, +4, inversion, passe, joker |
 | Le Menteur | 2 à 6 | Bluff : poser 1 à 4 cartes en annonçant la valeur, n'importe qui peut crier « Menteur ! » |
 | Billard 2v2 | 4 | Équipes A/B qui jouent en alternance |
-| Loup-Garou | 5 à 12 | Rôles des « Loups de Brumeval » : Loup-Garou, Villageois, Voyante, Sorcière, Chasseur, Cupidon, Petite Fille. Nuits chronométrées rôle par rôle, débat puis vote, chat de la meute la nuit, fantômes entre eux |
+| Loup-Garou | 5 à 12 | Rôles des « Loups de Brumeval » : Loup-Garou, Villageois, Voyante, Sorcière, Chasseur, Cupidon, Petite Fille, plus Garde, Assassin (solo) et Pyromane (solo). L'hôte règle le nombre de loups, les rôles et les durées. Nuits chronométrées rôle par rôle, débat puis vote, chat de la meute la nuit, fantômes entre eux |
 
 Les jeux à plusieurs démarrent quand l'hôte clique sur « Lancer la partie ».
 

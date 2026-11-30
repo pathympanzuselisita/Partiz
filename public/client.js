@@ -180,13 +180,14 @@ function renderRoom() {
 
   // Plateau
   const board = $('board'); board.innerHTML = '';
-  if (!room.state) { board.append(el('div', 'score', '⏳')); return; }
+  if (!room.state || room.status === 'waiting') { if (SETTINGS[room.game.id]) SETTINGS[room.game.id](board); else board.append(el('div', 'score', '⏳')); return; }
   RENDER[room.game.id](board, room.state);
 }
 
 const colorOf = p => room.players[p]?.color || ['#ff5d73', '#3fa7ff'][p] || '#888';
 
 const STATUS = {};
+const SETTINGS = {};
 const RENDER = {
   morpion(board, s) {
     const g = el('div', 'ttt');
@@ -330,7 +331,7 @@ const RENDER = {
 
     // Nouvelle animation ?
     if (s.shot && s.shot.id !== pool.lastShot) {
-      if (pool.lastShot !== null || prevRoom?.state?.shot !== undefined) pool.anim = { frames: s.shot.frames, start: performance.now(), power: s.shot.power };
+      if (pool.lastShot !== null || prevRoom?.state?.shot !== undefined) pool.anim = { frames: s.shot.frames, start: performance.now(), power: s.shot.power, sounds: s.shot.sounds || [], si: 0 };
       pool.lastShot = s.shot.id;
     }
     if (!s.shot && pool.lastShot === null) pool.lastShot = 0;
@@ -735,10 +736,13 @@ function poolFrame(now) {
   if (pool.anim) {
     const f = pool.anim.frames, i = Math.max(0, Math.floor((now - pool.anim.start) / 1000 * 100));
     if (i >= f.length) { pool.anim = null; renderRoom(); return; }
-    if (!pool.anim.sounded) { pool.anim.sounded = true; FX.play('hit'); }
-    const prevI = pool.anim.lastI ?? 0;
-    for (let k = 0; k < s.balls.length; k++) if (f[i][2 * k] === -1 && f[prevI][2 * k] !== -1) FX.play('pocket');
-    pool.anim.lastI = i;
+    if (!pool.anim.sounded) { pool.anim.sounded = true; FX.play('cue', pool.anim.power ?? 0.6); }
+    // sons des chocs enregistrés par le serveur, joués au bon moment (3 au plus par image)
+    const snd = pool.anim.sounds; let played = 0;
+    while (pool.anim.si < snd.length && snd[pool.anim.si][0] <= i) {
+      const [, kind, v] = snd[pool.anim.si++];
+      if (played++ < 3) FX.play(['ball', 'cushion', 'drop'][kind], v);
+    }
     pos = s.balls.map((b, k) => ({ n: b.n, x: f[i][2 * k], y: f[i][2 * k + 1], in: f[i][2 * k] === -1 }));
   }
   const remote = pool.remote && now - pool.remote.at < 4000 && room.status === 'playing' && !myTurn() && !pool.anim ? pool.remote : null;
@@ -1222,8 +1226,12 @@ const LG_ROLES = {
   chasseur: ['🏹', 'Chasseur', 'Si tu meurs, tu tires une dernière balle.'],
   cupidon: ['💘', 'Cupidon', 'La 1re nuit, désigne deux amoureux : si l’un meurt, l’autre aussi.'],
   petitefille: ['👧', 'Petite Fille', 'La nuit, tu lis ce que se disent les loups… sans savoir qui parle.'],
+  garde: ['🛡️', 'Garde', 'Chaque nuit, protège un joueur de toutes les morts. Jamais le même deux nuits de suite.'],
+  assassin: ['🗡️', 'Assassin', 'Tu gagnes seul. Chaque nuit, tu tues quelqu\u2019un. Les loups ne peuvent pas te dévorer.'],
+  pyromane: ['🔥', 'Pyromane', 'Tu gagnes seul. Arrose d\u2019huile 1 ou 2 joueurs par nuit, puis allume ton briquet (une seule fois) !'],
 };
-const LG_STEPS = { cupidon: '💘 Cupidon choisit deux amoureux…', voyante: '🔮 La Voyante consulte sa boule de cristal…', loups: '🐺 Les loups-garous choisissent leur victime…', sorciere: '🧪 La Sorcière prépare ses potions…' };
+const LG_SPECIAL = ['voyante', 'sorciere', 'garde', 'chasseur', 'cupidon', 'petitefille', 'assassin', 'pyromane'];
+const LG_STEPS = { cupidon: '💘 Cupidon choisit deux amoureux…', voyante: '🔮 La Voyante consulte sa boule de cristal…', garde: '🛡️ Le Garde choisit qui protéger…', loups: '🐺 Les loups-garous choisissent leur victime…', assassin: '🗡️ L\u2019Assassin aiguise sa lame…', pyromane: '🔥 Le Pyromane rôde avec son bidon d\u2019huile…', sorciere: '🧪 La Sorcière prépare ses potions…' };
 const lg = { sel: [], witch: { save: false, kill: null, picking: false }, skew: 0, seq: null };
 const lgName = i => room.players[i]?.name || '?';
 const lgFmt = t => t.replace(/\{(\d+)\}/g, (_, i) => lgName(+i));
@@ -1250,6 +1258,11 @@ RENDER.loupgarou = (board, s) => {
   sky.append(el('div', 'lg-title', title));
   if (night) sky.append(el('div', 'lg-step', LG_STEPS[s.step] || ''));
   if (s.deadline) { const c = el('div', 'lg-timer'); c.dataset.deadline = s.deadline; sky.append(c); }
+  if (s.composition) {
+    const comp = el('div', 'lg-comp');
+    for (const [r, k] of Object.entries(s.composition)) { const c = el('span', 'comp-chip', `${LG_ROLES[r][0]}${k > 1 ? ' ×' + k : ''}`); c.title = LG_ROLES[r][1]; comp.append(c); }
+    sky.append(comp);
+  }
   wrap.append(sky);
 
   // Que puis-je faire en cliquant sur une maison ?
@@ -1258,6 +1271,9 @@ RENDER.loupgarou = (board, s) => {
   const others = i => i !== me && s.alive[i];
   if (s.toAct && night && s.step === 'cupidon') { canPick = i => s.alive[i]; pick = i => { lg.sel = lg.sel.includes(i) ? lg.sel.filter(x => x !== i) : [...lg.sel, i].slice(-2); if (lg.sel.length === 2) socket.emit('move', { type: 'act', targets: lg.sel }); else renderRoom(); }; }
   else if (s.toAct && night && s.step === 'voyante') { canPick = others; pick = i => socket.emit('move', { type: 'act', target: i }); }
+  else if (s.toAct && night && s.step === 'garde') { canPick = i => s.alive[i] && i !== s.lastGuard; pick = i => socket.emit('move', { type: 'act', target: i }); }
+  else if (s.toAct && night && s.step === 'assassin') { canPick = others; pick = i => socket.emit('move', { type: 'act', target: i }); }
+  else if (s.toAct && night && s.step === 'pyromane') { canPick = others; pick = i => { lg.sel = lg.sel.includes(i) ? lg.sel.filter(x => x !== i) : [...lg.sel, i].slice(-2); renderRoom(); }; }
   else if (myRole === 'loup' && !dead && night && s.step === 'loups') { canPick = i => others(i) && s.roles[i] !== 'loup'; pick = i => socket.emit('move', { type: 'act', target: i }); }
   else if (s.toAct && night && s.step === 'sorciere' && lg.witch.picking) { canPick = others; pick = i => { lg.witch.kill = i; lg.witch.picking = false; renderRoom(); }; }
   else if (s.phase === 'vote' && !dead && me !== -1) { canPick = others; pick = i => socket.emit('move', { type: 'vote', target: i }); }
@@ -1285,6 +1301,8 @@ RENDER.loupgarou = (board, s) => {
     const role = s.roles[i];
     if (role) { const R = LG_ROLES[role]; h.append(el('div', 'house-role', `${R[0]} ${R[1]}`)); }
     if (s.lover === i || (s.lovers && s.lovers.includes(i))) h.append(el('div', 'house-tag', '💘'));
+    if (s.doused?.includes(i)) h.append(el('div', 'house-tag oil', '🛢️'));
+    if (s.lastGuard === i && s.alive[i]) h.append(el('div', 'house-tag shield', '🛡️'));
     if (tally[i]) h.append(el('div', 'house-votes', `🗳️ ${tally[i]}`));
     if (claws[i]) h.append(el('div', 'house-claws', '🐾'.repeat(claws[i])));
     if (s.votes && s.votes[me] === i) h.classList.add('my-vote');
@@ -1316,6 +1334,16 @@ RENDER.loupgarou = (board, s) => {
   else if (dead && s.phase !== 'end' && !(s.phase === 'hunter' && s.toAct)) help = '👻 Tu es mort : tu vois tous les rôles et tu parles avec les autres fantômes.';
   else if (night && s.toAct && s.step === 'cupidon') help = `💘 Touche deux maisons pour unir deux amoureux (${lg.sel.length}/2).`;
   else if (night && s.toAct && s.step === 'voyante') { help = '🔮 Touche la maison dont tu veux découvrir le rôle.'; btn('Ne rien regarder', 'ghost', () => socket.emit('move', { type: 'pass' })); }
+  else if (night && s.toAct && s.step === 'garde') help = '🛡️ Touche la maison à protéger cette nuit' + (s.lastGuard != null && s.alive[s.lastGuard] ? ` (pas ${lgName(s.lastGuard)}, protégé(e) la nuit dernière).` : '.');
+  else if (night && s.toAct && s.step === 'assassin') { help = '🗡️ Touche la maison de ta cible.'; btn('Épargner tout le monde', 'ghost', () => socket.emit('move', { type: 'pass' })); }
+  else if (night && s.toAct && s.step === 'pyromane') {
+    const n = s.doused?.length || 0;
+    help = `🛢️ Choisis 1 ou 2 maisons à arroser d'huile (${lg.sel.length}/2)` + (n ? ` · ${n} arrosé${n > 1 ? 's' : ''} pour l'instant.` : '.');
+    const b = btn(`🛢️ Arroser${lg.sel.length ? ' (' + lg.sel.map(lgName).join(' et ') + ')' : ''}`, '', () => socket.emit('move', { type: 'act', targets: lg.sel }));
+    b.disabled = !lg.sel.length;
+    if (s.lighter && n) btn(`🔥 Allumer le briquet (${n} maison${n > 1 ? 's' : ''})`, 'fire', () => socket.emit('move', { type: 'ignite' }));
+    btn('Ne rien faire', 'ghost', () => socket.emit('move', { type: 'pass' }));
+  }
   else if (night && myRole === 'loup' && s.step === 'loups') help = s.wolfTarget != null ? `🐺 La meute vise ${lgName(s.wolfTarget)}. Toute la meute doit choisir la même maison.` : '🐺 Touche la maison de votre victime (discutez dans le chat de la meute).';
   else if (night && s.toAct && s.step === 'sorciere') {
     help = s.victim != null ? `🧪 Les loups ont attaqué ${lgName(s.victim)}.` : '🧪 Les loups n’ont attaqué personne cette nuit.';
@@ -1368,3 +1396,57 @@ ANIM.loupgarou = (prev, s) => {
   newDeaths.forEach((i, k) => setTimeout(() => { const h = document.querySelector(`.house[data-p="${i}"]`); FX.bubble(h, '💀', 'bad'); FX.shake(h); FX.play('lose'); }, 400 + k * 500));
   if (s.toAct && !prev.toAct) { FX.play('turn'); FX.vibrate(80); if (s.phase === 'night') FX.banner('🎯 À toi d’agir !', 'turn', 1000); }
 };
+
+// Réglages du Loup-Garou (salon d'attente) : l'hôte les modifie, les autres les voient
+SETTINGS.loupgarou = board => {
+  const st = room.settings, host = room.host === socket.id, n = room.players.length;
+  const send = () => socket.emit('settings', st);
+  const box = el('div', 'lg-settings');
+  box.append(el('h3', null, host ? '⚙️ Réglages de la partie' : '⚙️ Réglages (choisis par l’hôte)'));
+  // Aperçu de la composition
+  const comp = el('div', 'set-comp');
+  comp.append(el('div', 'set-label', `Composition pour ${Math.max(5, n)} joueurs${n < 5 ? ' (5 minimum)' : ''}`));
+  const chips = el('div', 'lg-comp');
+  for (const [r, k] of Object.entries(room.preview || {})) { const c = el('span', 'comp-chip big', `${LG_ROLES[r][0]} ${LG_ROLES[r][1]}${k > 1 ? ' ×' + k : ''}`); chips.append(c); }
+  comp.append(chips);
+  box.append(comp);
+  // Nombre de loups
+  const wl = el('div', 'set-row');
+  wl.append(el('div', 'set-label', '🐺 Nombre de loups'));
+  const seg = el('div', 'seg');
+  [[0, `Auto (${Math.max(1, Math.floor(Math.max(5, n) / 4))})`], [1, '1'], [2, '2'], [3, '3'], [4, '4']].forEach(([v, t]) => {
+    const b = el('button', 'seg-btn' + (st.wolves === v ? ' on' : ''), t); b.disabled = !host;
+    b.onclick = () => { st.wolves = v; send(); };
+    seg.append(b);
+  });
+  wl.append(seg); box.append(wl);
+  // Rôles
+  const rl = el('div', 'set-row');
+  rl.append(el('div', 'set-label', '🎭 Rôles en jeu (les autres sont villageois)'));
+  const roles = el('div', 'role-toggles');
+  for (const r of LG_SPECIAL) {
+    const [ic, nm, desc] = LG_ROLES[r];
+    const b = el('button', 'role-toggle' + (st.roles[r] ? ' on' : '') + (['assassin', 'pyromane'].includes(r) ? ' solo' : ''));
+    b.append(el('span', 'rt-icon', ic), el('span', 'rt-name', nm));
+    if (['assassin', 'pyromane'].includes(r)) b.append(el('span', 'rt-solo', 'solo'));
+    b.title = desc; b.disabled = !host;
+    b.onclick = () => { st.roles[r] = !st.roles[r]; send(); };
+    roles.append(b);
+  }
+  rl.append(roles); box.append(rl);
+  // Durées
+  const dl = el('div', 'set-row');
+  dl.append(el('div', 'set-label', '⏱️ Durées'));
+  for (const [k, label, min, max, stepv] of [['step', '🌙 Nuit (par rôle)', 10, 60, 5], ['day', '☀️ Débat', 20, 240, 10], ['vote', '⚖️ Vote', 15, 120, 5]]) {
+    const row = el('label', 'dur');
+    const val = el('b', null, fmtDur(st.durations[k]));
+    const r = el('input'); r.type = 'range'; r.min = min; r.max = max; r.step = stepv; r.value = st.durations[k]; r.disabled = !host;
+    r.oninput = () => { val.textContent = fmtDur(+r.value); };
+    r.onchange = () => { st.durations[k] = +r.value; send(); };
+    row.append(el('span', null, label), r, val);
+    dl.append(row);
+  }
+  box.append(dl);
+  board.append(box);
+};
+function fmtDur(sec) { return sec >= 60 ? `${Math.floor(sec / 60)} min${sec % 60 ? ' ' + (sec % 60) + ' s' : ''}` : `${sec} s`; }

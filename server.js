@@ -84,6 +84,8 @@ function publicRoom(room, socketId) {
     players: room.players.map(p => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, rematch: room.rematch.has(p.id),
       guest: !p.uid && !p.bot, bot: !!p.bot, level: p.level || null, avatar: p.avatar || null })),
     spectators: room.spectators.map(s => ({ id: s.id, name: s.name })),
+    settings: room.settings || null,
+    preview: room.game.preview ? room.game.preview(room.players.length, room.settings) : null,
     spectating: room.spectators.some(s => s.id === socketId),
     state,
     forfeit: room.forfeit,
@@ -168,7 +170,7 @@ function startGame(room) {
   seatSpectators(room);
   const n = room.players.length;
   // On alterne qui commence à chaque manche
-  room.state = room.game.init(room.round++ % n, n);
+  room.state = room.game.init(room.round++ % n, n, room.settings);
   room.status = 'playing';
   room.forfeit = null;
   room.rematch.clear();
@@ -427,7 +429,8 @@ io.on('connection', socket => {
   socket.on('create', ({ gameId, isPublic, bots } = {}) => {
     const game = GAMES[gameId];
     if (!game) return;
-    const room = { code: newCode(), game, isPublic: !!isPublic, status: 'waiting', players: [], spectators: [], state: null, chat: [], rematch: new Set(), round: 0, forfeit: null };
+    const room = { code: newCode(), game, isPublic: !!isPublic, status: 'waiting', players: [], spectators: [], state: null, chat: [], rematch: new Set(), round: 0, forfeit: null,
+      settings: game.defaultSettings ? game.defaultSettings() : null };
     rooms.set(room.code, room);
     joinRoom(socket, room);
     if (bots) {
@@ -490,6 +493,14 @@ io.on('connection', socket => {
     recolor(room);
     system(room, `🤖 ${b.name} quitte la partie.`);
     broadcast(room); broadcastStats();
+  });
+
+  // Réglages de la partie (Loup-Garou) : seulement l'hôte, avant de lancer
+  socket.on('settings', data => {
+    const room = hostRoom();
+    if (!room || !room.game.sanitizeSettings || room.status === 'playing') return;
+    room.settings = room.game.sanitizeSettings(data);
+    broadcast(room);
   });
 
   socket.on('setPublic', value => {

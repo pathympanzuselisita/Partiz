@@ -253,6 +253,20 @@ function loupgarou(v, me) {
       const t = v.wolfTarget != null && prey.includes(v.wolfTarget) && Math.random() < 0.85 ? v.wolfTarget : rand(prey);
       return { type: 'act', target: t };
     }
+    if (v.step === 'garde') {
+      const pool = alive.filter(i => i !== v.lastGuard);
+      const t = pool.includes(me) && Math.random() < 0.3 ? me : rand(pool.length ? pool : alive);
+      return { type: 'act', target: t };
+    }
+    if (v.step === 'assassin') return others.length ? { type: 'act', target: rand(others) } : { type: 'pass' };
+    if (v.step === 'pyromane') {
+      const doused = (v.doused || []).filter(i => v.alive[i]);
+      const fresh = others.filter(i => !doused.includes(i));
+      // allume quand assez de monde est arrosé (ou s'il ne reste presque personne)
+      if (v.lighter && doused.length && (doused.length >= Math.max(2, Math.ceil(others.length / 2)) || !fresh.length || (v.night >= 4 && Math.random() < 0.4))) return { type: 'ignite' };
+      if (!fresh.length) return { type: 'pass' };
+      return { type: 'act', targets: [...fresh].sort(() => Math.random() - 0.5).slice(0, Math.random() < 0.6 ? 2 : 1) };
+    }
     if (v.step === 'sorciere') {
       const mv = { type: 'witch', save: false, kill: null };
       if (v.potions?.life && v.victim != null && (v.victim === me || Math.random() < 0.6)) mv.save = true;

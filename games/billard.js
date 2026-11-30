@@ -27,6 +27,8 @@ function rack() {
 function simulate(balls, spin = 0) {
   const frames = [];
   const pocketed = [];
+  const sounds = [];
+  const sound = (kind, v) => { if (sounds.length < 400 && v > 0.15) sounds.push([frames.length, kind, Math.round(Math.min(1, v / 25) * 100) / 100]); };
   let firstHit = null;
   const c0 = balls[0], sp0 = Math.hypot(c0.vx, c0.vy) || 1, dir = { x: c0.vx / sp0, y: c0.vy / sp0 };
   let spinUsed = false;
@@ -45,6 +47,7 @@ function simulate(balls, spin = 0) {
         const overlap = (2 * R - d) / 2;
         a.x -= nx * overlap; a.y -= ny * overlap; b.x += nx * overlap; b.y += ny * overlap;
         if (rel <= 0) continue;
+        sound(0, rel);
         if (firstHit === null && (a.n === 0 || b.n === 0)) firstHit = a.n === 0 ? b.n : a.n;
         const imp = rel * 0.97;
         a.vx -= imp * nx; a.vy -= imp * ny; b.vx += imp * nx; b.vy += imp * ny;
@@ -59,12 +62,12 @@ function simulate(balls, spin = 0) {
       for (const b of balls) {
         if (b.in) continue;
         if (POCKETS.some(([px, py, pr]) => Math.hypot(b.x - px, b.y - py) < pr)) {
-          b.in = true; b.vx = b.vy = 0; pocketed.push(b.n); continue;
+          sound(2, 25); b.in = true; b.vx = b.vy = 0; pocketed.push(b.n); continue;
         }
-        if (b.x < R) { b.x = R; b.vx = Math.abs(b.vx) * 0.8; }
-        if (b.x > W - R) { b.x = W - R; b.vx = -Math.abs(b.vx) * 0.8; }
-        if (b.y < R) { b.y = R; b.vy = Math.abs(b.vy) * 0.8; }
-        if (b.y > H - R) { b.y = H - R; b.vy = -Math.abs(b.vy) * 0.8; }
+        if (b.x < R) { b.x = R; if (b.vx < 0) sound(1, -b.vx); b.vx = Math.abs(b.vx) * 0.8; }
+        if (b.x > W - R) { b.x = W - R; if (b.vx > 0) sound(1, b.vx); b.vx = -Math.abs(b.vx) * 0.8; }
+        if (b.y < R) { b.y = R; if (b.vy < 0) sound(1, -b.vy); b.vy = Math.abs(b.vy) * 0.8; }
+        if (b.y > H - R) { b.y = H - R; if (b.vy > 0) sound(1, b.vy); b.vy = -Math.abs(b.vy) * 0.8; }
       }
     }
     let moving = false;
@@ -75,7 +78,7 @@ function simulate(balls, spin = 0) {
     snap();
     if (!moving) break;
   }
-  return { frames, pocketed, firstHit };
+  return { frames, pocketed, firstHit, sounds };
 }
 
 function freeSpot(balls, x, y) {
@@ -119,9 +122,9 @@ const make = ({ id, name, players, tagline, teams = false }) => ({
     const sim = s.balls.map(b => ({ ...b, vx: 0, vy: 0 }));
     const speed = 1.5 + power * 30;
     sim[0].vx = Math.cos(angle) * speed; sim[0].vy = Math.sin(angle) * speed;
-    const { frames, pocketed, firstHit } = simulate(sim, spin);
+    const { frames, pocketed, firstHit, sounds } = simulate(sim, spin);
     s.balls = sim.map(({ n, x, y, in: i }) => ({ n, x: r1(x), y: r1(y), in: i }));
-    s.shot = { id: (s.shot?.id || 0) + Math.floor(Math.random() * 1e6) + 1, frames, angle, by: p, power };
+    s.shot = { id: (s.shot?.id || 0) + Math.floor(Math.random() * 1e6) + 1, frames, angle, by: p, power, sounds };
     s.ballInHand = false;
     s.broke = true;
 

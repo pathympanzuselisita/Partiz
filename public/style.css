@@ -642,3 +642,28 @@ button.pcard:not(:disabled):hover { transform: translateY(-5px); }
   .house-name { font-size: .62rem; }
   .house-role { font-size: .58rem; }
 }
+
+/* Loup-Garou : réglages et nouveaux rôles */
+.lg-comp { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; margin-top: 6px; }
+.comp-chip { background: rgba(0,0,0,.3); border-radius: 999px; padding: 2px 8px; font-size: .8rem; font-weight: 800; }
+.comp-chip.big { background: var(--panel2); font-size: .85rem; padding: 4px 10px; }
+.house-tag.oil { right: auto; left: 4px; top: 18px; }
+.house-tag.shield { right: auto; left: 4px; top: 0; }
+.btn.fire { background: linear-gradient(135deg, #ff7b00, #ff2e2e); color: #fff; animation: pulse 1.2s infinite; }
+.lg-settings { width: min(640px, 100%); background: var(--panel2); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.lg-settings h3 { margin: 0; text-align: center; }
+.set-label { font-weight: 800; font-size: .9rem; color: var(--muted); margin-bottom: 6px; text-align: center; }
+.seg { display: flex; justify-content: center; gap: 4px; flex-wrap: wrap; }
+.seg-btn { border: 0; background: var(--bg); color: var(--text); padding: 8px 14px; border-radius: 10px; font-weight: 800; }
+.seg-btn.on { background: var(--accent); color: #2b1a00; }
+.role-toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px; }
+.role-toggle { position: relative; display: flex; align-items: center; gap: 6px; border: 2px solid transparent; background: var(--bg); color: var(--muted); padding: 8px 10px; border-radius: 12px; font-weight: 800; text-align: left; opacity: .6; transition: all .15s; }
+.role-toggle.on { opacity: 1; color: var(--text); border-color: #3ddc84; background: rgba(61, 220, 132, .1); }
+.role-toggle.solo.on { border-color: #ff7b00; background: rgba(255, 123, 0, .12); }
+.rt-icon { font-size: 1.3rem; }
+.rt-solo { position: absolute; top: -7px; right: 6px; font-size: .6rem; background: #ff7b00; color: #fff; padding: 1px 6px; border-radius: 999px; }
+.role-toggle:disabled, .seg-btn:disabled { cursor: default; }
+.dur { display: grid; grid-template-columns: 140px 1fr 70px; align-items: center; gap: 10px; font-size: .9rem; margin-top: 4px; }
+.dur input { accent-color: var(--accent); width: 100%; }
+.dur b { text-align: right; }
+@media (max-width: 480px) { .dur { grid-template-columns: 1fr 70px; } .dur input { grid-column: 1 / -1; grid-row: 2; } }
