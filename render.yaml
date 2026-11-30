@@ -1,6 +1,8 @@
 # Déploiement Render (Blueprint) : New > Blueprint > sélectionner ce dépôt.
-# Même principe que Sniper Arena. Partiz ne stocke rien sur disque : l'offre gratuite suffit
-# (le serveur s'endort après 15 min sans visite et met ~1 min à se réveiller ; passer en "starter" pour l'éviter).
+# Même principe que Sniper Arena.
+# ⚠️ Offre gratuite : le disque n'est pas permanent, les profils / niveaux / photos sont effacés
+#    à chaque mise en veille ou mise à jour. Pour les conserver (comme Sniper Arena) :
+#    remplacer "plan: free" par "plan: starter" et décommenter les lignes "disk" et DATA_DIR ci-dessous.
 services:
   - type: web
     name: partiz
@@ -13,3 +15,9 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      # - key: DATA_DIR
+      #   value: /data
+    # disk:
+    #   name: partiz-data
+    #   mountPath: /data
+    #   sizeGB: 1

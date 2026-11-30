@@ -12,8 +12,12 @@ Puis ouvrir http://localhost:3000 (dans deux onglets pour tester seul).
   L'adresse sera du type `https://partiz.onrender.com`.
 - **Fly.io** (serveurs à Paris) : `fly launch --no-deploy --copy-config` puis `fly deploy`.
 - Vérification : `/api/health` répond `{"ok":true,...}`.
+- Base de données : SQLite intégré à Node (≥ 22.13), fichier `partiz.db` dans `DATA_DIR` (défaut `./data`).
+  Sur l'offre gratuite de Render ce dossier est effacé à chaque redémarrage : voir `render.yaml` pour activer un disque permanent.
 
 ## Fonctionnalités
+- Profils : pseudo + mot de passe, photo de profil, niveaux et XP (victoire +100, nul +40, défaite +20 ; passer du niveau N au N+1 demande 100 × N XP), fiche profil avec statistiques par jeu, classement
+- Jeu en invité possible (sans niveaux)
 - Partie rapide (matchmaking automatique) ou salon privé avec code / lien d'invitation
 - Chat dans le salon + réactions emoji
 - Compteur de victoires, revanche, joueurs en ligne

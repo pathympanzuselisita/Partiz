@@ -4,22 +4,55 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Partiz — mini-jeux entre potes</title>
+  <meta name="description" content="Joue en ligne avec tes potes : billard, dames, cartes, morpion… avec chat, profils et niveaux.">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <meta name="theme-color" content="#211a48">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
-    <div class="logo">🎲 Partiz</div>
-    <div class="online"><span class="dot"></span><span id="online">0</span> en ligne</div>
+    <a class="logo" href="/"><img src="img/icon.png" alt=""> Partiz</a>
+    <div class="top-right">
+      <div class="online"><span class="dot"></span><span id="online">0</span> en ligne</div>
+      <button id="meChip" class="me-chip hidden"></button>
+    </div>
   </header>
 
   <!-- ACCUEIL -->
   <main id="home" class="view">
     <section class="hero">
-      <h1>Joue en ligne avec tes potes</h1>
-      <p>Choisis un jeu, partage le code du salon, et discute pendant la partie.</p>
-      <label class="name">Ton pseudo
-        <input id="name" maxlength="16" placeholder="Pseudo">
-      </label>
+      <img class="hero-logo" src="img/logo.png" alt="Partiz">
+      <p class="tagline">Joue en ligne avec tes potes, discute et monte de niveau !</p>
+
+      <!-- Pas connecté : créer un profil / se connecter -->
+      <div id="authBox" class="auth hidden">
+        <div class="tabs">
+          <button class="tab active" data-tab="register">Créer mon profil</button>
+          <button class="tab" data-tab="login">Me connecter</button>
+        </div>
+        <form id="authForm" autocomplete="on">
+          <label class="photo-pick" id="photoPick" title="Ajouter une photo de profil">
+            <input type="file" id="photoInput" accept="image/*" hidden>
+            <span class="photo-preview" id="photoPreview">📷</span>
+            <span class="photo-hint">Ajouter une photo</span>
+          </label>
+          <input id="authName" name="username" maxlength="16" placeholder="Pseudo" autocomplete="username" required>
+          <input id="authPass" name="password" type="password" maxlength="100" placeholder="Mot de passe (6 caractères min.)" autocomplete="new-password" required>
+          <button class="btn big" id="authSubmit">Créer mon profil</button>
+          <div class="auth-error" id="authError"></div>
+        </form>
+        <button class="link" id="guestToggle">ou jouer en invité (sans niveaux)</button>
+        <div id="guestBox" class="guest hidden">
+          <input id="name" maxlength="16" placeholder="Pseudo d'invité">
+        </div>
+      </div>
+
+      <!-- Connecté -->
+      <div id="welcomeBox" class="welcome hidden"></div>
     </section>
 
     <section class="join">
@@ -29,6 +62,9 @@
 
     <h2>Jeux</h2>
     <section id="gameList" class="games"></section>
+
+    <h2>🏆 Classement</h2>
+    <section id="leaderboard" class="leaderboard"></section>
   </main>
 
   <!-- SALON -->
@@ -63,6 +99,15 @@
     </div>
   </main>
 
+  <!-- Fiche profil -->
+  <div id="profileModal" class="modal hidden">
+    <div class="modal-card" id="profileCard"></div>
+  </div>
+
+  <!-- Passage de niveau -->
+  <div id="levelUp" class="levelup hidden"></div>
+
+  <input type="file" id="avatarInput" accept="image/*" hidden>
   <div id="toast" class="toast"></div>
 
   <script src="/socket.io/socket.io.js"></script>

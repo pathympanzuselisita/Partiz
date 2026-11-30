@@ -3,14 +3,51 @@ const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
 const GAMES = require('./games');
+const db = require('./db');
 
 const rooms = new Map(); // code -> room
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
+app.set('trust proxy', 1); // derrière le proxy HTTPS de Render / Fly.io
 app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.json({ limit: '300kb' }));
 // Vérification de santé pour l'hébergeur (Render / Fly.io)
 app.get('/api/health', (req, res) => res.json({ ok: true, rooms: rooms.size, online: io.engine.clientsCount }));
+
+// ---------- API des profils ----------
+const tokenOf = req => (req.headers.authorization || '').replace(/^Bearer /, '');
+const auth = req => { const u = db.userFromToken(tokenOf(req)); if (!u) throw new db.HttpError(401, 'Session expirée, reconnecte-toi.'); return u; };
+const api = fn => (req, res) => {
+  try { res.json(fn(req)); }
+  catch (e) {
+    if (!(e instanceof db.HttpError)) console.error(e);
+    res.status(e.status || 500).json({ error: e instanceof db.HttpError ? e.message : 'Erreur du serveur.' });
+  }
+};
+// Limite les tentatives de connexion / création (par adresse IP)
+const attempts = new Map();
+const limit = req => {
+  const now = Date.now(), k = req.ip, a = (attempts.get(k) || []).filter(t => now - t < 10 * 60e3);
+  if (a.length >= 20) throw new db.HttpError(429, 'Trop de tentatives, réessaie dans quelques minutes.');
+  a.push(now); attempts.set(k, a);
+};
+app.post('/api/register', api(req => { limit(req); return db.register(req.body?.name, req.body?.password); }));
+app.post('/api/login', api(req => { limit(req); return db.login(req.body?.name, req.body?.password); }));
+app.post('/api/logout', api(req => { db.logout(tokenOf(req)); return { ok: true }; }));
+app.get('/api/me', api(req => ({ user: db.publicUser(auth(req)) })));
+app.post('/api/avatar', api(req => {
+  const user = db.setAvatar(auth(req).id, req.body?.image);
+  refreshUserEverywhere(user);
+  return { user };
+}));
+app.get('/api/avatar/:id', (req, res) => {
+  const a = db.getAvatar(Number(req.params.id));
+  if (!a) return res.status(404).end();
+  res.set('Cache-Control', 'public, max-age=31536000, immutable').type(a.type).send(a.buf);
+});
+app.get('/api/profile/:name', api(req => db.profile(req.params.name)));
+app.get('/api/leaderboard', api(() => ({ top: db.leaderboard() })));
 
 const COLORS = ['#ff5d73', '#3fa7ff', '#3ddc84', '#ffb03d', '#b47cff', '#ff7ad9'];
 const minP = g => g.minPlayers || g.players || 2;
@@ -39,7 +76,8 @@ function publicRoom(room, socketId) {
     isPublic: room.isPublic,
     status: room.status,
     host: room.players[0]?.id,
-    players: room.players.map(p => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, rematch: room.rematch.has(p.id) })),
+    players: room.players.map(p => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, rematch: room.rematch.has(p.id),
+      guest: !p.uid, level: p.level || null, avatar: p.avatar || null })),
     state,
     forfeit: room.forfeit,
   };
@@ -75,13 +113,37 @@ function endIfOver(room) {
     room.players[s.winner].wins++;
     system(room, `🏆 ${room.players[s.winner].name} remporte la manche !`);
   } else system(room, 'Match nul !');
+  // XP et niveaux pour les joueurs qui ont un profil
+  room.players.forEach((p, i) => {
+    if (!p.uid) return;
+    const result = s.draw ? 'draw' : s.winner === i ? 'win' : 'loss';
+    const r = db.recordResult(p.uid, room.game.id, result);
+    if (!r) return;
+    p.level = r.user.level;
+    io.to(p.id).emit('xp', { gain: r.gain, result, levelUp: r.levelUp, user: r.user });
+    if (r.levelUp) system(room, `⭐ ${p.name} passe au niveau ${r.user.level} !`);
+  });
+}
+
+// Met à jour la photo / le niveau affichés dans les salons après une modification du profil
+function refreshUserEverywhere(user) {
+  for (const room of rooms.values()) {
+    let changed = false;
+    for (const p of room.players) if (p.uid === user.id) { p.avatar = user.avatar; p.level = user.level; changed = true; }
+    if (changed) broadcast(room);
+  }
 }
 
 function joinRoom(socket, room) {
   if (room.players.length >= maxP(room.game)) return socket.emit('toast', 'Ce salon est complet.');
   if (room.status !== 'waiting') return socket.emit('toast', 'La partie a déjà commencé.');
+  const user = socket.data.user;
+  if (user && room.players.some(p => p.uid === user.id)) return socket.emit('toast', 'Tu es déjà dans ce salon (autre onglet ?).');
   leaveRoom(socket);
-  room.players.push({ id: socket.id, name: socket.data.name, color: COLORS[room.players.length], wins: 0 });
+  room.players.push({
+    id: socket.id, name: socket.data.name, color: COLORS[room.players.length], wins: 0,
+    uid: user?.id || null, level: user ? db.levelInfo(user.xp).level : null, avatar: user ? db.publicUser(user).avatar : null,
+  });
   socket.join(room.code);
   socket.data.room = room.code;
   socket.emit('chatHistory', room.chat);
@@ -126,11 +188,15 @@ function broadcastStats() {
 }
 
 io.on('connection', socket => {
-  socket.data.name = `Joueur${Math.floor(Math.random() * 900 + 100)}`;
+  // Profil connecté (jeton envoyé à la connexion) ou invité
+  const user = db.userFromToken(socket.handshake.auth?.token);
+  socket.data.user = user;
+  socket.data.name = user ? user.name : `Invité${Math.floor(Math.random() * 900 + 100)}`;
   socket.emit('games', Object.values(GAMES).map(g => ({ id: g.id, name: g.name, emoji: g.emoji, minPlayers: minP(g), maxPlayers: maxP(g), tagline: g.tagline })));
   broadcastStats();
 
   socket.on('setName', name => {
+    if (socket.data.user) return; // le pseudo d'un profil ne change pas
     const n = clean(name, 16);
     if (n) socket.data.name = n;
   });

@@ -1,4 +1,11 @@
-const socket = io();
+// ---------- Profil (jeton de session gardé dans le navigateur) ----------
+const store = {
+  get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
+};
+let token = store.get('partiz-token');
+let me = null;
+const socket = io({ auth: cb => cb({ token }) });
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
@@ -8,12 +15,13 @@ let games = [];
 const selected = {};
 let stats = { online: 0, waiting: {} };
 
-// ---------- Pseudo ----------
-const saved = (() => { try { return localStorage.getItem('partiz-name'); } catch { return null; } })();
+// ---------- Pseudo d'invité ----------
+const saved = store.get('partiz-name');
 if (saved) $('name').value = saved;
 function sendName() {
+  if (me) return;
   const n = $('name').value.trim();
-  if (n) { socket.emit('setName', n); try { localStorage.setItem('partiz-name', n); } catch {} }
+  if (n) { socket.emit('setName', n); store.set('partiz-name', n); }
 }
 $('name').addEventListener('change', sendName);
 socket.on('connect', () => {
@@ -80,8 +88,8 @@ socket.on('room', r => {
   renderRoom();
 });
 
-function me() { return room.players.findIndex(p => p.id === socket.id); }
-function myTurn() { return room.status === 'playing' && room.state.turn === me(); }
+function myIdx() { return room.players.findIndex(p => p.id === socket.id); }
+function myTurn() { return room.status === 'playing' && room.state.turn === myIdx(); }
 
 function renderRoom() {
   // Joueurs
@@ -92,9 +100,14 @@ function renderRoom() {
     if (!p) { box.append(el('div', 'player empty', 'Place libre…')); continue; }
     const d = el('div', 'player'); d.dataset.id = p.id;
     if (room.status === 'playing' && room.state.turn === i) d.classList.add('turn');
-    const av = el('div', 'avatar', p.name[0].toUpperCase()); av.style.background = p.color;
+    const av = avatarEl(p, p.color);
     const info = el('div'); info.style.minWidth = 0;
-    info.append(el('div', 'pname', p.name + (p.id === socket.id ? ' (toi)' : '')),
+    const nameRow = el('div', 'pname', p.name + (p.id === socket.id ? ' (toi)' : ''));
+    const badge = p.guest ? el('span', 'lvl guest', 'invité') : el('span', 'lvl', `Niv. ${p.level}`);
+    if (!p.guest) { d.classList.add('clickable'); d.title = 'Voir le profil'; d.onclick = () => openProfile(p.name); }
+    info.append(el('div', 'name-row'));
+    info.lastChild.append(nameRow, badge);
+    info.append(
       el('div', 'sub', `${p.wins} victoire${p.wins > 1 ? 's' : ''}` +
         (room.state?.counts && room.status !== 'waiting' ? ` · 🂠 ${room.state.counts[i]}` : '') +
         (p.rematch ? ' · veut rejouer' : '')));
@@ -112,12 +125,12 @@ function renderRoom() {
     else status += `Partage le code ${room.code} pour inviter des potes !`;
   }
   else if (room.status === 'playing') status = myTurn() ? '👉 À toi de jouer !' : `Au tour de ${room.players[room.state.turn].name}…`;
-  else status = room.state.draw ? '🤝 Match nul !' : room.state.winner === me() ? '🏆 Tu as gagné !' : `😢 ${room.players[room.state.winner].name} a gagné.`;
+  else status = room.state.draw ? '🤝 Match nul !' : room.state.winner === myIdx() ? '🏆 Tu as gagné !' : `😢 ${room.players[room.state.winner].name} a gagné.`;
   $('status').textContent = status;
 
   const rb = $('rematchBtn');
   rb.classList.toggle('hidden', room.status !== 'over');
-  const iWant = room.players[me()]?.rematch;
+  const iWant = room.players[myIdx()]?.rematch;
   rb.disabled = !!iWant; rb.textContent = iWant ? 'En attente de l\'adversaire…' : 'Rejouer';
 
   // Plateau
@@ -160,7 +173,7 @@ const RENDER = {
   },
 
   dames(board, s) {
-    const N = 10, mine = me(), flip = mine === 1;
+    const N = 10, mine = myIdx(), flip = mine === 1;
     const g = el('div', 'checkers');
     const playable = myTurn() ? s.moves : [];
     const sel = selected.dames;
@@ -300,7 +313,7 @@ const RENDER = {
 
   menteur(board, s) {
     const wrap = el('div', 'cards-table');
-    const mi = me();
+    const mi = myIdx();
     const sel = (selected.menteur ||= new Set());
     for (const id of [...sel]) if (!s.hand.some(c => c.id === id)) sel.delete(id);
     const center = el('div', 'center');
@@ -522,3 +535,188 @@ function pCard(c, extra = '', tag = 'div') {
   d.append(el('span', 'pr', RANK_SHORT[c.r]), el('span', 'ps', c.s));
   return d;
 }
+
+// ================== PROFILS, NIVEAUX, PHOTOS ==================
+const GAME_NAMES = () => Object.fromEntries(games.map(g => [g.id, `${g.emoji} ${g.name}`]));
+
+function avatarEl(u, color = '#7b3fe4', cls = 'avatar') {
+  const d = el('div', cls);
+  if (u?.avatar) { const img = el('img'); img.src = u.avatar; img.alt = ''; d.append(img); }
+  else { d.textContent = (u?.name || '?')[0].toUpperCase(); d.style.background = color; }
+  return d;
+}
+function xpBar(u, big) {
+  const wrap = el('div', 'xpbar' + (big ? ' big' : ''));
+  const fill = el('div', 'fill'); fill.style.width = `${Math.min(100, (u.into / u.need) * 100)}%`;
+  wrap.append(fill, el('span', null, `${u.into} / ${u.need} XP`));
+  return wrap;
+}
+
+async function apiCall(path, body, method = body ? 'POST' : 'GET') {
+  const res = await fetch(path, {
+    method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Erreur réseau');
+  return data;
+}
+
+function setSession(t, user) {
+  token = t; me = user; store.set('partiz-token', t);
+  renderMe(); loadLeaderboard();
+  // reconnexion pour que le serveur reconnaisse le profil
+  socket.disconnect().connect();
+}
+
+function renderMe() {
+  const chip = $('meChip');
+  chip.innerHTML = '';
+  $('authBox').classList.toggle('hidden', !!me);
+  $('welcomeBox').classList.toggle('hidden', !me);
+  chip.classList.toggle('hidden', !me);
+  if (!me) return;
+  chip.append(avatarEl(me, undefined, 'avatar sm'), el('span', 'chip-name', me.name), el('span', 'lvl', `Niv. ${me.level}`));
+  chip.onclick = () => openProfile(me.name);
+  const w = $('welcomeBox'); w.innerHTML = '';
+  const av = avatarEl(me, undefined, 'avatar xl'); av.title = 'Changer ma photo'; av.classList.add('clickable');
+  av.onclick = () => $('avatarInput').click();
+  const txt = el('div', 'welcome-txt');
+  txt.append(el('div', 'hello', `Salut ${me.name} !`));
+  const lv = el('div', 'level-line'); lv.append(el('span', 'lvl big', `Niveau ${me.level}`), el('span', 'muted', `${me.wins} victoire${me.wins > 1 ? 's' : ''} · ${me.games} partie${me.games > 1 ? 's' : ''}`));
+  txt.append(lv, xpBar(me, true));
+  const btn = el('button', 'btn ghost small', '👤 Mon profil'); btn.onclick = () => openProfile(me.name);
+  txt.append(btn);
+  w.append(av, txt);
+}
+
+// --- Création / connexion ---
+let authMode = 'register', pendingPhoto = null;
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  authMode = t.dataset.tab;
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+  $('authSubmit').textContent = authMode === 'register' ? 'Créer mon profil' : 'Me connecter';
+  $('photoPick').classList.toggle('hidden', authMode !== 'register');
+  $('authPass').autocomplete = authMode === 'register' ? 'new-password' : 'current-password';
+  $('authError').textContent = '';
+});
+$('guestToggle').onclick = () => $('guestBox').classList.toggle('hidden');
+$('authForm').onsubmit = async e => {
+  e.preventDefault();
+  $('authError').textContent = '';
+  $('authSubmit').disabled = true;
+  try {
+    const { token: t, user } = await apiCall(`/api/${authMode}`, { name: $('authName').value, password: $('authPass').value });
+    token = t;
+    let u = user;
+    if (authMode === 'register' && pendingPhoto) u = (await apiCall('/api/avatar', { image: pendingPhoto })).user;
+    setSession(t, u);
+    $('authPass').value = '';
+    toast(authMode === 'register' ? `Bienvenue sur Partiz, ${u.name} ! 🎉` : `Re-bonjour ${u.name} !`);
+  } catch (err) { $('authError').textContent = err.message; }
+  $('authSubmit').disabled = false;
+};
+
+// --- Photo : recadrée en carré 192×192 et compressée dans le navigateur ---
+async function shrinkPhoto(file) {
+  if (!file || !file.type.startsWith('image/')) throw new Error('Choisis une image.');
+  const bmp = await createImageBitmap(file);
+  const S = 192, c = document.createElement('canvas'); c.width = c.height = S;
+  const side = Math.min(bmp.width, bmp.height);
+  c.getContext('2d').drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, S, S);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+$('photoInput').onchange = async e => {
+  try {
+    pendingPhoto = await shrinkPhoto(e.target.files[0]);
+    const pv = $('photoPreview'); pv.innerHTML = ''; const img = el('img'); img.src = pendingPhoto; pv.append(img);
+  } catch (err) { toast(err.message); }
+};
+$('avatarInput').onchange = async e => {
+  try {
+    const image = await shrinkPhoto(e.target.files[0]);
+    me = (await apiCall('/api/avatar', { image })).user;
+    renderMe(); loadLeaderboard(); toast('Photo de profil mise à jour 📸');
+    if (!$('profileModal').classList.contains('hidden')) openProfile(me.name);
+  } catch (err) { toast(err.message); }
+  e.target.value = '';
+};
+
+// --- Fiche profil ---
+async function openProfile(name) {
+  let p;
+  try { p = await apiCall(`/api/profile/${encodeURIComponent(name)}`); } catch (err) { return toast(err.message); }
+  const mine = me && me.id === p.id;
+  const card = $('profileCard'); card.innerHTML = '';
+  const close = el('button', 'close', '✕'); close.onclick = closeProfile;
+  const av = avatarEl(p, undefined, 'avatar xxl');
+  if (mine) { av.classList.add('clickable'); av.title = 'Changer ma photo'; av.onclick = () => $('avatarInput').click(); }
+  const head = el('div', 'profile-head');
+  head.append(av, el('h3', null, p.name), el('div', 'lvl big', `Niveau ${p.level}`));
+  if (mine) { const ch = el('button', 'link', '📷 Changer ma photo'); ch.onclick = () => $('avatarInput').click(); head.append(ch); }
+  const nums = el('div', 'profile-nums');
+  for (const [v, l] of [[`#${p.rank}`, 'classement'], [p.wins, 'victoires'], [p.games, 'parties'], [p.games ? Math.round(100 * p.wins / p.games) + '%' : '—', 'réussite']]) {
+    const b = el('div'); b.append(el('b', null, v), el('span', null, l)); nums.append(b);
+  }
+  const tbl = el('div', 'profile-stats');
+  const names = GAME_NAMES();
+  if (p.stats.length) for (const st of p.stats) {
+    const row = el('div', 'stat-row');
+    row.append(el('span', null, names[st.game] || st.game), el('span', 'muted', `${st.wins} V / ${st.played} parties`));
+    tbl.append(row);
+  } else tbl.append(el('div', 'muted', 'Pas encore de partie jouée.'));
+  card.append(close, head, xpBar(p, true), nums, el('h4', null, 'Par jeu'), tbl,
+    el('div', 'muted small', `Membre depuis le ${new Date(p.since).toLocaleDateString('fr-FR')}`));
+  if (mine) {
+    const out = el('button', 'btn ghost small', 'Se déconnecter');
+    out.onclick = async () => {
+      try { await apiCall('/api/logout', {}); } catch {}
+      token = null; me = null; store.set('partiz-token', null);
+      closeProfile(); renderMe(); socket.disconnect().connect(); toast('Déconnecté');
+    };
+    card.append(out);
+  }
+  $('profileModal').classList.remove('hidden');
+}
+function closeProfile() { $('profileModal').classList.add('hidden'); }
+$('profileModal').onclick = e => { if (e.target.id === 'profileModal') closeProfile(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeProfile(); });
+
+// --- XP de fin de partie ---
+socket.on('xp', ({ gain, result, levelUp, user }) => {
+  me = user; renderMe();
+  const label = { win: 'Victoire', draw: 'Match nul', loss: 'Bien joué' }[result];
+  toast(`${label} : +${gain} XP`);
+  if (levelUp) {
+    const lu = $('levelUp'); lu.innerHTML = '';
+    lu.append(el('div', 'lu-star', '⭐'), el('div', 'lu-title', 'Niveau supérieur !'), el('div', 'lu-level', `Niveau ${user.level}`));
+    lu.classList.remove('hidden');
+    setTimeout(() => lu.classList.add('hidden'), 2800);
+  }
+  loadLeaderboard();
+});
+$('levelUp').onclick = () => $('levelUp').classList.add('hidden');
+
+// --- Classement ---
+async function loadLeaderboard() {
+  let top = [];
+  try { ({ top } = await apiCall('/api/leaderboard')); } catch { return; }
+  const box = $('leaderboard'); box.innerHTML = '';
+  if (!top.length) { box.append(el('div', 'muted', 'Personne pour l’instant… crée ton profil et sois le premier !')); return; }
+  top.forEach((u, i) => {
+    const row = el('button', 'lb-row' + (me && me.id === u.id ? ' me' : ''));
+    row.append(el('span', 'lb-rank', ['🥇', '🥈', '🥉'][i] || `${i + 1}`), avatarEl(u, undefined, 'avatar sm'),
+      el('span', 'lb-name', u.name), el('span', 'lvl', `Niv. ${u.level}`), el('span', 'muted', `${u.xp} XP`));
+    row.onclick = () => openProfile(u.name);
+    box.append(row);
+  });
+}
+
+// --- Démarrage ---
+(async () => {
+  if (token) {
+    try { me = (await apiCall('/api/me')).user; }
+    catch { token = null; store.set('partiz-token', null); }
+  }
+  renderMe(); loadLeaderboard();
+})();
