@@ -78,7 +78,7 @@ const FX = (() => {
   // ---------- Élément qui vole d'un endroit à un autre ----------
   function fly(fromEl, toEl, makeEl, { delay = 0, dur = 450, rotate = 0, scaleFrom = 1 } = {}) {
     if (!fromEl || !toEl) return;
-    const a = fromEl.getBoundingClientRect(), b = toEl.getBoundingClientRect();
+    const a = fromEl.getBoundingClientRect ? fromEl.getBoundingClientRect() : fromEl, b = toEl.getBoundingClientRect();
     const node = makeEl(); node.classList.add('flying');
     document.body.append(node);
     const w = node.offsetWidth, h = node.offsetHeight;

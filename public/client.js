@@ -120,6 +120,7 @@ socket.on('room', r => {
   roomEffects(prevRoom, r);
 });
 
+function iWon(s) { return (s.winners || [s.winner]).includes(myIdx()); }
 function myIdx() { return room ? room.players.findIndex(p => p.id === socket.id) : -1; }
 function myTurn() { return !!room && room.status === 'playing' && room.state.turn === myIdx(); }
 
@@ -138,6 +139,7 @@ function renderRoom() {
     const nameRow = el('div', 'pname', p.name + (p.id === socket.id ? ' (toi)' : ''));
     const badge = p.bot ? el('span', 'lvl bot', 'bot') : p.guest ? el('span', 'lvl guest', 'invité') : el('span', 'lvl', `Niv. ${p.level}`);
     if (p.bot) av.textContent = '🤖';
+    if (room.game.teams) { d.classList.add('team-' + 'ab'[i % 2]); nameRow.prepend(el('span', 'team-tag team-' + 'ab'[i % 2], 'AB'[i % 2])); }
     if (!p.guest && !p.bot) { d.classList.add('clickable'); d.title = 'Voir le profil'; d.onclick = () => openProfile(p.name); }
     info.append(el('div', 'name-row'));
     info.lastChild.append(nameRow, badge);
@@ -160,7 +162,7 @@ function renderRoom() {
     else status += host ? `Invite des potes (code ${room.code}) ou ajoute un bot 🤖` : `En attente d'autres joueurs…`;
   }
   else if (room.status === 'playing') status = myTurn() ? '👉 À toi de jouer !' : `Au tour de ${room.players[room.state.turn].name}…`;
-  else status = room.state.draw ? '🤝 Match nul !' : room.state.winner === myIdx() ? '🏆 Tu as gagné !' : `😢 ${room.players[room.state.winner].name} a gagné.`;
+  else status = room.state.draw ? '🤝 Match nul !' : iWon(room.state) ? (room.state.winners?.length > 1 ? '🏆 Ton équipe a gagné !' : '🏆 Tu as gagné !') : `😢 ${(room.state.winners || [room.state.winner]).map(i => room.players[i]?.name).join(' et ')} ${room.state.winners?.length > 1 ? 'ont' : 'a'} gagné.`;
   if (room.spectating) status = `👀 Tu regardes la partie — tu joueras dès qu'une place se libère. ` + (room.status === 'playing' ? `(au tour de ${room.players[room.state.turn].name})` : '');
   $('status').textContent = status;
   $('status').classList.toggle('myturn', myTurn());
@@ -268,40 +270,77 @@ const RENDER = {
   billard(board, s) {
     const wrap = el('div', 'pool');
     const cv = el('canvas'); cv.width = POOL.W + 2 * POOL.RAIL; cv.height = POOL.H + 2 * POOL.RAIL;
-    const info = el('div', 'pool-info');
-    const ctrl = el('div', 'pool-ctrl');
-    const pw = el('input'); pw.type = 'range'; pw.min = 5; pw.max = 100; pw.value = Math.round(pool.power * 100);
-    pw.oninput = () => { pool.power = pw.value / 100; };
-    const shoot = el('button', 'btn', '🎯 Tirer');
-    shoot.onclick = () => { if (!pool.anim) socket.emit('move', { type: 'shoot', angle: pool.aim, power: pool.power }); };
-    const lbl = el('label', 'pow', 'Puissance'); lbl.append(pw);
-    ctrl.append(lbl, shoot);
-    ctrl.classList.toggle('hidden', !myTurn());
+    const mine = myTurn();
+    const touch = matchMedia('(pointer: coarse)').matches;
 
-    // Groupes et billes restantes
+    // Commandes : jauge, visée fine, effet, tir
+    const hud = el('div', 'pool-hud' + (mine ? '' : ' hidden'));
+    const meter = el('div', 'power-meter'); const fill = el('div', 'fill'); const ptxt = el('span');
+    meter.append(fill, ptxt); meter.title = 'Puissance (glisse sur la table, ou flèches ↑ ↓)';
+    pool.meter = { fill, ptxt };
+    const fine = el('div', 'fine-aim');
+    const mkFine = (txt, d) => {
+      const b = el('button', 'icon-btn', txt); b.title = 'Visée précise';
+      let t; const stop = () => clearInterval(t);
+      b.onpointerdown = e => { e.preventDefault(); pool.aim += d; sendAim(); t = setInterval(() => { pool.aim += d; sendAim(); }, 35); };
+      b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
+      return b;
+    };
+    fine.append(mkFine('◀', -0.0025), mkFine('▶', 0.0025));
+    const spinBall = el('button', 'spin-ball'); spinBall.title = 'Effet : touche le haut (coulé) ou le bas (rétro) de la bille';
+    const spinDot = el('i', 'spin-dot'); spinBall.append(spinDot);
+    const spinTxt = el('span', 'spin-txt');
+    const updSpin = () => { spinDot.style.top = `${50 - pool.spin * 32}%`; spinTxt.textContent = pool.spin > 0 ? 'Coulé ⬆' : pool.spin < 0 ? 'Rétro ⬇' : 'Sans effet'; };
+    spinBall.onclick = e => {
+      const r = spinBall.getBoundingClientRect(), v = -((e.clientY - r.top) / r.height - 0.5) * 2;
+      pool.spin = Math.abs(v) < 0.25 ? 0 : Math.max(-1, Math.min(1, Math.round(v * 2) / 2));
+      updSpin(); sendAim(); FX.play('click');
+    };
+    updSpin();
+    const spinBox = el('div', 'spin-box'); spinBox.append(spinBall, spinTxt);
+    const pw = el('input'); pw.type = 'range'; pw.min = 5; pw.max = 100; pw.value = Math.round(pool.basePower * 100); pw.className = 'power-range';
+    pw.oninput = () => { pool.basePower = pool.power = pw.value / 100; sendAim(); };
+    const shoot = el('button', 'btn shoot-btn', '🎯 Tirer'); shoot.onclick = () => poolShoot(pool.basePower);
+    const pwBox = el('div', 'pw-box'); pwBox.append(meter, pw);
+    hud.append(fine, pwBox, spinBox, shoot);
+
+    const tip = el('div', 'pool-tip');
+    if (mine && s.ballInHand && s.broke) tip.textContent = '✋ Bille en main : fais glisser la blanche où tu veux, puis tire.';
+    else if (mine && !s.broke) tip.textContent = '💥 Casse ! Place la blanche derrière la ligne si tu veux, puis tire fort.';
+    else if (mine) tip.textContent = touch ? '👆 Tire ton doigt vers l’arrière comme un lance-pierre, relâche pour tirer. Touche une bille pour viser dessus.' : '🖱️ Vise avec la souris · clique et recule pour doser la puissance · relâche pour tirer';
+    const info = el('div', 'pool-info', mine && !s.broke ? '' : s.msg || '');
+
+    // Groupes (par équipe en 2v2) et billes restantes
     const groups = el('div', 'pool-groups');
-    room.players.forEach((pl, i) => {
-      const g = s.groups[i];
-      const line = el('div', 'grp');
-      const nm = el('b', null, pl.name); nm.style.color = pl.color;
-      line.append(nm, document.createTextNode(g ? ` · ${g} ` : ' · groupe pas encore choisi'));
+    const n = room.players.length, teams = n > 2;
+    for (let t = 0; t < 2; t++) {
+      const members = room.players.map((pl, i) => [pl, i]).filter(([, i]) => i % 2 === t);
+      if (!members.length) continue;
+      const g = s.groups[t];
+      const line = el('div', 'grp' + (members.some(([, i]) => i === s.turn) ? ' active' : ''));
+      if (teams) line.append(el('span', 'team-tag team-' + 'ab'[t], 'Équipe ' + 'AB'[t]));
+      members.forEach(([pl, i], k) => {
+        const nm = el('b', i === s.turn && room.status === 'playing' ? 'cur' : null, pl.name); nm.style.color = pl.color; line.append(nm);
+        if (k < members.length - 1) line.append(document.createTextNode(' & '));
+      });
+      line.append(document.createTextNode(g ? ` · ${g} ` : ' · pas encore de groupe'));
       if (g) s.balls.filter(b => !b.in && (g === 'pleines' ? b.n >= 1 && b.n <= 7 : b.n >= 9)).forEach(b => {
         const m = el('span', 'mini' + (b.n > 8 ? ' stripe' : ''), b.n); m.style.setProperty('--c', BALL_COLORS[b.n > 8 ? b.n - 8 : b.n]); line.append(m);
       });
+      if (g && !s.balls.some(b => !b.in && (g === 'pleines' ? b.n >= 1 && b.n <= 7 : b.n >= 9))) line.append(el('span', 'eight-tag', '→ la noire !'));
       groups.append(line);
-    });
-    info.textContent = s.msg || '';
-    if (myTurn() && s.ballInHand) info.textContent += ' ✋ Glisse la bille blanche pour la placer.';
-    wrap.append(cv, info, ctrl, groups);
+    }
+    wrap.append(cv, hud, tip, info, groups);
     board.append(wrap);
 
     // Nouvelle animation ?
     if (s.shot && s.shot.id !== pool.lastShot) {
-      if (pool.lastShot !== null || prevRoom?.state?.shot !== undefined) pool.anim = { frames: s.shot.frames, start: performance.now() };
+      if (pool.lastShot !== null || prevRoom?.state?.shot !== undefined) pool.anim = { frames: s.shot.frames, start: performance.now(), power: s.shot.power };
       pool.lastShot = s.shot.id;
     }
     if (!s.shot && pool.lastShot === null) pool.lastShot = 0;
-    pool.state = s; pool.ctx = cv.getContext('2d'); pool.cv = cv; pool.drag = null;
+    if (prevRoom?.state?.turn !== s.turn) pool.remote = null;
+    pool.state = s; pool.ctx = cv.getContext('2d'); pool.cv = cv; pool.drag = null; pool.charge = null; pool.power = pool.basePower;
 
     const toWorld = e => {
       const r = cv.getBoundingClientRect();
@@ -310,19 +349,43 @@ const RENDER = {
     cv.addEventListener('pointerdown', e => {
       if (!myTurn() || pool.anim) return;
       const w = toWorld(e), cue = s.balls[0];
-      if (s.ballInHand && (cue.in || Math.hypot(w.x - cue.x, w.y - cue.y) < POOL.R * 3)) {
-        pool.drag = w; cv.setPointerCapture(e.pointerId);
-      } else if (!cue.in) pool.aim = Math.atan2(w.y - cue.y, w.x - cue.x);
+      cv.setPointerCapture(e.pointerId);
+      if (s.ballInHand && (cue.in || Math.hypot(w.x - cue.x, w.y - cue.y) < POOL.R * 3.5)) { pool.drag = w; return; }
+      if (cue.in) return;
+      pool.charge = { sx: w.x, sy: w.y, type: e.pointerType, moved: false };
+      pool.power = 0;
     });
     cv.addEventListener('pointermove', e => {
       if (!myTurn() || pool.anim) return;
       const w = toWorld(e), cue = s.balls[0];
-      if (pool.drag) pool.drag = w;
-      else if (!cue.in && (e.pointerType === 'mouse' || e.buttons)) pool.aim = Math.atan2(w.y - cue.y, w.x - cue.x);
+      if (pool.drag) { pool.drag = w; sendAim({ x: w.x, y: w.y }); return; }
+      const c = pool.charge;
+      if (c) {
+        const dx = w.x - c.sx, dy = w.y - c.sy, d = Math.hypot(dx, dy);
+        if (d > 8) c.moved = true;
+        if (c.type === 'mouse') {
+          // on recule la souris à l'opposé de la cible pour armer
+          const back = -(dx * Math.cos(pool.aim) + dy * Math.sin(pool.aim));
+          pool.power = Math.max(0, Math.min(1, back / 260));
+        } else if (d > 10) {
+          // lance-pierre : on tire vers l'arrière, la blanche part à l'opposé
+          pool.aim = Math.atan2(-dy, -dx);
+          pool.power = Math.max(0, Math.min(1, (d - 10) / 230));
+        }
+        sendAim();
+      } else if (!cue.in && e.pointerType === 'mouse') { pool.aim = Math.atan2(w.y - cue.y, w.x - cue.x); sendAim(); }
     });
-    cv.addEventListener('pointerup', () => {
-      if (pool.drag) { socket.emit('move', { type: 'place', x: pool.drag.x, y: pool.drag.y }); pool.drag = null; }
-    });
+    const end = e => {
+      if (pool.drag) { socket.emit('move', { type: 'place', x: pool.drag.x, y: pool.drag.y }); pool.drag = null; return; }
+      const c = pool.charge; pool.charge = null;
+      if (!c) return;
+      if (pool.power >= 0.04 && c.moved) return poolShoot(pool.power);
+      pool.power = pool.basePower;
+      // simple toucher : viser à cet endroit
+      if (!c.moved && c.type !== 'mouse' && e?.type === 'pointerup') { const w = toWorld(e), cue = s.balls[0]; pool.aim = Math.atan2(w.y - cue.y, w.x - cue.x); sendAim(); }
+    };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', () => { pool.charge = null; pool.power = pool.basePower; });
   },
 
   couleurs(board, s) {
@@ -349,7 +412,8 @@ const RENDER = {
     });
     // Couleur demandée + sens du jeu
     const ring = el('div', 'dir-ring ' + (s.dir === 1 ? 'cw' : 'ccw'));
-    ring.append(el('span', null, s.dir === 1 ? '↻' : '↺'));
+    ring.title = s.dir === 1 ? 'Sens des aiguilles d\u2019une montre' : 'Sens inverse';
+    ring.insertAdjacentHTML('beforeend', `<svg class="ring-arrows" viewBox="0 0 100 100"><path d="M50 8 A42 42 0 0 1 92 50" /><path d="M50 92 A42 42 0 0 1 8 50" /><polygon points="92,62 82,46 100,46" /><polygon points="8,38 0,54 18,54" /></svg>`);
     const chip = el('div', 'color-chip c-' + s.color); chip.title = 'Couleur demandée';
     ring.append(chip);
     center.append(deck, pile, ring);
@@ -369,7 +433,7 @@ const RENDER = {
     handBox.id = 'myHand';
     const order = { r: 0, j: 1, v: 2, b: 3, w: 4 };
     const cards = [...s.hand].sort((a, b) => order[a.c] - order[b.c] || a.v.localeCompare(b.v, 'fr', { numeric: true }));
-    const n = cards.length, spread = Math.min(5, 50 / Math.max(n, 1));
+    const n = cards.length, spread = Math.min(innerWidth <= 600 ? 2.5 : 5, (innerWidth <= 600 ? 24 : 50) / Math.max(n, 1));
     requestAnimationFrame(() => fitHand(handBox));
     cards.forEach((c, i) => {
       const ok = s.playable.includes(c.id);
@@ -381,25 +445,17 @@ const RENDER = {
       if (c.id === s.drawn) b.classList.add('drawn');
       if (prevCouleursHand && !prevCouleursHand.has(c.id)) b.classList.add('new');
       b.onclick = () => {
+        lastPlayedRect = b.getBoundingClientRect();
         if (c.c !== 'w') { FX.play('click'); return socket.emit('move', { type: 'play', id: c.id }); }
-        picker.classList.remove('hidden'); picker.dataset.id = c.id;
+        openColorPicker(c);
       };
       handBox.append(b);
     });
     prevCouleursHand = new Set(s.hand.map(c => c.id));
-    const picker = el('div', 'picker hidden');
-    picker.append(el('div', null, 'Choisis une couleur :'));
-    const row = el('div', 'row');
-    for (const [k, nm] of [['r', 'Rouge'], ['j', 'Jaune'], ['v', 'Vert'], ['b', 'Bleu']]) {
-      const b = el('button', 'pick c-' + k, nm);
-      b.onclick = () => { FX.play('click'); socket.emit('move', { type: 'play', id: +picker.dataset.id, color: k }); picker.classList.add('hidden'); };
-      row.append(b);
-    }
-    picker.append(row);
     const acts = el('div', 'row');
     if (mine && s.drawn !== null) { const pass = el('button', 'btn ghost', 'Passer mon tour'); pass.onclick = () => socket.emit('move', { type: 'pass' }); acts.append(pass); }
     const wrap = el('div', 'cards-game');
-    wrap.append(table, helpEl, picker);
+    wrap.append(table, helpEl);
     if (myIdx() !== -1) wrap.append(el('div', 'hand-label', `Ta main · ${n} carte${n > 1 ? 's' : ''}`), handBox, acts);
     board.append(wrap);
   },
@@ -542,7 +598,38 @@ socket.on('react', ({ id, emoji }) => {
 const POOL = { W: 1000, H: 500, R: 11, RAIL: 42 };
 const POCKETS = [[0, 0], [500, -6], [1000, 0], [0, 500], [500, 506], [1000, 500]];
 const BALL_COLORS = { 1: '#f5c518', 2: '#1f5fd1', 3: '#d62828', 4: '#6a2c91', 5: '#f77f00', 6: '#138a3d', 7: '#8a2323', 8: '#111' };
-const pool = { aim: Math.PI, power: 0.6, anim: null, lastShot: null, state: null, ctx: null, drag: null };
+const pool = { aim: Math.PI, power: 0.6, basePower: 0.6, spin: 0, anim: null, lastShot: null, state: null, ctx: null, drag: null, charge: null, remote: null, lastSent: 0, meter: null };
+RENDER.billard2 = RENDER.billard;
+
+function poolShoot(power) {
+  if (pool.anim || !myTurn()) return;
+  pool.charge = null;
+  socket.emit('move', { type: 'shoot', angle: pool.aim, power: Math.max(0.04, Math.min(1, power)), spin: pool.spin });
+  pool.power = pool.basePower;
+}
+// La visée est envoyée aux autres joueurs (au plus ~15 fois par seconde)
+function sendAim(extra = {}) {
+  const now = performance.now();
+  if (now - pool.lastSent < 66) return;
+  pool.lastSent = now;
+  socket.emit('aim', { angle: pool.aim, power: pool.power, spin: pool.spin, ...extra });
+}
+socket.on('aim', a => { pool.remote = { ...a, at: performance.now() }; });
+
+// Clavier : ← → viser (Maj = plus vite), ↑ ↓ puissance, Espace tirer
+document.addEventListener('keydown', e => {
+  if (!room || !room.game.id.startsWith('billard') || !myTurn() || pool.anim) return;
+  if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+  const k = e.key, step = e.shiftKey ? 0.03 : 0.004;
+  if (k === 'ArrowLeft') pool.aim -= step;
+  else if (k === 'ArrowRight') pool.aim += step;
+  else if (k === 'ArrowUp') pool.basePower = pool.power = Math.min(1, pool.basePower + 0.05);
+  else if (k === 'ArrowDown') pool.basePower = pool.power = Math.max(0.05, pool.basePower - 0.05);
+  else if (k === ' ') poolShoot(pool.basePower);
+  else return;
+  e.preventDefault(); sendAim();
+  const r = document.querySelector('.power-range'); if (r) r.value = Math.round(pool.basePower * 100);
+});
 
 function drawBall(ctx, n, x, y, R) {
   ctx.save();
@@ -564,6 +651,82 @@ function drawBall(ctx, n, x, y, R) {
   ctx.restore();
 }
 
+// Distance jusqu'à la bande dans une direction
+function toCushion(x, y, dx, dy) {
+  const { W, H, R } = POOL;
+  return Math.min(dx > 0 ? (W - R - x) / dx : dx < 0 ? (R - x) / dx : Infinity, dy > 0 ? (H - R - y) / dy : dy < 0 ? (R - y) / dy : Infinity);
+}
+function arrowLine(ctx, x1, y1, x2, y2, color, width = 2, dash = null) {
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+  const a = Math.atan2(y2 - y1, x2 - x1);
+  ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - 10 * Math.cos(a - 0.4), y2 - 10 * Math.sin(a - 0.4)); ctx.lineTo(x2 - 10 * Math.cos(a + 0.4), y2 - 10 * Math.sin(a + 0.4)); ctx.fill();
+}
+// Guide de visée : trajet de la blanche (avec un rebond), bille fantôme, direction de la bille touchée, trajet de la blanche après le choc
+function drawGuide(ctx, pos, cue, angle, spin, alpha) {
+  const { R } = POOL;
+  const dx = Math.cos(angle), dy = Math.sin(angle);
+  let t = Infinity, hit = null;
+  for (const b of pos) {
+    if (b.n === 0 || b.in) continue;
+    const fx = cue.x - b.x, fy = cue.y - b.y, bq = fx * dx + fy * dy, c = fx * fx + fy * fy - 4 * R * R, disc = bq * bq - c;
+    if (disc < 0) continue;
+    const tt = -bq - Math.sqrt(disc);
+    if (tt > 0 && tt < t) { t = tt; hit = b; }
+  }
+  const wall = toCushion(cue.x, cue.y, dx, dy);
+  const white = `rgba(255,255,255,${0.75 * alpha})`;
+  if (!hit || wall < t) {
+    // rebond sur la bande
+    const bx = cue.x + dx * wall, by = cue.y + dy * wall;
+    ctx.strokeStyle = white; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+    ctx.beginPath(); ctx.moveTo(cue.x, cue.y); ctx.lineTo(bx, by); ctx.stroke();
+    let rx = dx, ry = dy;
+    if (bx <= R + 0.5 || bx >= POOL.W - R - 0.5) rx = -rx; else ry = -ry;
+    const t2 = Math.min(toCushion(bx, by, rx, ry), 260);
+    ctx.strokeStyle = `rgba(255,255,255,${0.35 * alpha})`;
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + rx * t2, by + ry * t2); ctx.stroke(); ctx.setLineDash([]);
+    return;
+  }
+  const gx = cue.x + dx * t, gy = cue.y + dy * t;
+  ctx.strokeStyle = white; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+  ctx.beginPath(); ctx.moveTo(cue.x, cue.y); ctx.lineTo(gx, gy); ctx.stroke(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.arc(gx, gy, R, 0, 7); ctx.strokeStyle = `rgba(255,255,255,${0.9 * alpha})`; ctx.lineWidth = 2; ctx.stroke();
+  // bille touchée
+  const nx = (hit.x - gx) / (2 * R), ny = (hit.y - gy) / (2 * R);
+  const ol = Math.min(toCushion(hit.x, hit.y, nx, ny), 320);
+  arrowLine(ctx, hit.x, hit.y, hit.x + nx * Math.max(30, ol), hit.y + ny * Math.max(30, ol), `rgba(255,215,90,${0.9 * alpha})`, 2.5);
+  // blanche après le choc : tangente + effet
+  const dn = dx * nx + dy * ny;
+  let vx = dx - dn * nx, vy = dy - dn * ny;
+  vx += dx * spin * dn * 0.9; vy += dy * spin * dn * 0.9;
+  const vl = Math.hypot(vx, vy);
+  if (vl > 0.05) {
+    const L = 40 + 110 * vl;
+    ctx.strokeStyle = `rgba(160,220,255,${0.65 * alpha})`; ctx.lineWidth = 2; ctx.setLineDash([3, 5]);
+    ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx + vx / vl * L, gy + vy / vl * L); ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+function drawCue(ctx, cue, angle, power, alpha, charging) {
+  const back = POOL.R + 8 + power * 60, len = 380;
+  const dx = Math.cos(angle), dy = Math.sin(angle);
+  const x1 = cue.x - dx * back, y1 = cue.y - dy * back, x2 = cue.x - dx * (back + len), y2 = cue.y - dy * (back + len);
+  ctx.save(); ctx.globalAlpha = alpha;
+  const g = ctx.createLinearGradient(x1, y1, x2, y2);
+  g.addColorStop(0, '#f4f1e6'); g.addColorStop(0.04, '#3a7bd5'); g.addColorStop(0.07, '#e8c48a'); g.addColorStop(0.7, '#b07a3c'); g.addColorStop(1, '#2b1a0c');
+  ctx.strokeStyle = 'rgba(0,0,0,.3)'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x1 + 3, y1 + 5); ctx.lineTo(x2 + 3, y2 + 5); ctx.stroke();
+  if (charging) { ctx.strokeStyle = `hsla(${120 - power * 120}, 90%, 55%, .55)`; ctx.lineWidth = 15; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+  ctx.strokeStyle = g; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  if (charging) {
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 18px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(`${Math.round(power * 100)}%`, cue.x - dx * (back + 40) + dy * 22, cue.y - dy * (back + 40) - dx * 22);
+  }
+  ctx.restore();
+}
+
 function poolFrame(now) {
   requestAnimationFrame(poolFrame);
   const ctx = pool.ctx, s = pool.state;
@@ -580,7 +743,17 @@ function poolFrame(now) {
     pool.anim.lastI = i;
     pos = s.balls.map((b, k) => ({ n: b.n, x: f[i][2 * k], y: f[i][2 * k + 1], in: f[i][2 * k] === -1 }));
   }
+  const remote = pool.remote && now - pool.remote.at < 4000 && room.status === 'playing' && !myTurn() && !pool.anim ? pool.remote : null;
   if (pool.drag) Object.assign(pos[0], { x: pool.drag.x, y: pool.drag.y, in: false });
+  else if (remote && s.ballInHand && remote.x != null) Object.assign(pos[0], { x: remote.x, y: remote.y, in: false });
+
+  // Jauge de puissance (HTML)
+  if (pool.meter) {
+    const p = pool.charge ? pool.power : pool.basePower;
+    pool.meter.fill.style.width = `${Math.round(p * 100)}%`;
+    pool.meter.fill.style.background = `hsl(${120 - p * 120}, 85%, 52%)`;
+    pool.meter.ptxt.textContent = `Puissance ${Math.round(p * 100)}%`;
+  }
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, W + 2 * RAIL, H + 2 * RAIL);
@@ -602,42 +775,22 @@ function poolFrame(now) {
   // Poches
   for (const [px, py] of POCKETS) { dot(ctx, px, py, 23, '#0b0b0b'); dot(ctx, px, py, 18, '#000'); }
 
-  // Visée
   const cue = pos[0];
   const aiming = myTurn() && !pool.anim && !cue.in && !pool.drag && room.status === 'playing';
-  if (aiming) {
-    const dx = Math.cos(pool.aim), dy = Math.sin(pool.aim);
-    let t = Infinity, hit = null;
-    for (const b of pos) {
-      if (b.n === 0 || b.in) continue;
-      const fx = cue.x - b.x, fy = cue.y - b.y, bq = fx * dx + fy * dy, c = fx * fx + fy * fy - 4 * R * R, disc = bq * bq - c;
-      if (disc < 0) continue;
-      const tt = -bq - Math.sqrt(disc);
-      if (tt > 0 && tt < t) { t = tt; hit = b; }
-    }
-    if (!hit) t = Math.min(dx > 0 ? (W - R - cue.x) / dx : dx < 0 ? (R - cue.x) / dx : Infinity, dy > 0 ? (H - R - cue.y) / dy : dy < 0 ? (R - cue.y) / dy : Infinity);
-    const gx = cue.x + dx * t, gy = cue.y + dy * t;
-    ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
-    ctx.beginPath(); ctx.moveTo(cue.x, cue.y); ctx.lineTo(gx, gy); ctx.stroke(); ctx.setLineDash([]);
-    ctx.beginPath(); ctx.arc(gx, gy, R, 0, 7); ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.stroke();
-    if (hit) {
-      const ox = hit.x - gx, oy = hit.y - gy, ol = Math.hypot(ox, oy) || 1;
-      ctx.strokeStyle = 'rgba(255,220,120,.85)'; ctx.beginPath(); ctx.moveTo(hit.x, hit.y); ctx.lineTo(hit.x + ox / ol * 70, hit.y + oy / ol * 70); ctx.stroke();
-    }
+  if (aiming) drawGuide(ctx, pos, cue, pool.aim, pool.spin, 1);
+  else if (remote && !cue.in && remote.angle != null) drawGuide(ctx, pos, cue, remote.angle, remote.spin || 0, 0.45);
+
+  // Bille en main : anneau autour de la blanche
+  if (s.ballInHand && !pool.anim && room.status === 'playing' && !cue.in && (myTurn() || remote)) {
+    const bad = pool.drag && (pos.some(b => b.n !== 0 && !b.in && Math.hypot(b.x - cue.x, b.y - cue.y) < 2 * R + 0.5) || (!s.broke && cue.x > 250));
+    ctx.strokeStyle = bad ? 'rgba(255,93,115,.9)' : `rgba(255,200,61,${0.5 + 0.4 * Math.sin(now / 200)})`;
+    ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cue.x, cue.y, R + 7, 0, 7); ctx.stroke();
+    if (myTurn() && !pool.drag) { ctx.font = '18px system-ui'; ctx.textAlign = 'center'; ctx.fillText('✋', cue.x, cue.y - R - 12); }
   }
   for (const b of pos) if (!b.in) drawBall(ctx, b.n, b.x, b.y, R);
   // Queue
-  if (aiming) {
-    const back = R + 8 + pool.power * 45, len = 380;
-    const dx = Math.cos(pool.aim), dy = Math.sin(pool.aim);
-    const x1 = cue.x - dx * back, y1 = cue.y - dy * back, x2 = cue.x - dx * (back + len), y2 = cue.y - dy * (back + len);
-    const g = ctx.createLinearGradient(x1, y1, x2, y2);
-    g.addColorStop(0, '#f4f1e6'); g.addColorStop(0.04, '#3a7bd5'); g.addColorStop(0.07, '#e8c48a'); g.addColorStop(0.7, '#b07a3c'); g.addColorStop(1, '#2b1a0c');
-    ctx.strokeStyle = 'rgba(0,0,0,.3)'; ctx.lineWidth = 9; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(x1 + 3, y1 + 5); ctx.lineTo(x2 + 3, y2 + 5); ctx.stroke();
-    ctx.strokeStyle = g; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-  }
+  if (aiming) drawCue(ctx, cue, pool.aim, pool.charge ? pool.power : pool.basePower, 1, !!pool.charge);
+  else if (remote && !cue.in && remote.angle != null) drawCue(ctx, cue, remote.angle, remote.power ?? 0.5, 0.6, false);
 }
 function dot(ctx, x, y, r, c) { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); if (c) ctx.fillStyle = c; ctx.fill(); }
 function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
@@ -846,7 +999,26 @@ async function loadLeaderboard() {
 })();
 
 // ================== TABLE DES JEUX DE CARTES ==================
-let prevCouleursHand = null;
+let prevCouleursHand = null, lastPlayedRect = null;
+// Choix de la couleur après un joker : fenêtre au centre de l'écran
+function openColorPicker(card) {
+  document.querySelector('.picker-modal')?.remove();
+  const m = el('div', 'picker-modal');
+  const box = el('div', 'picker-box');
+  const preview = uCard(card); preview.classList.add('picker-card');
+  box.append(preview, el('div', 'picker-title', 'Quelle couleur ?'));
+  const grid = el('div', 'picker-grid');
+  for (const [k, nm] of [['r', 'Rouge'], ['j', 'Jaune'], ['v', 'Vert'], ['b', 'Bleu']]) {
+    const b = el('button', 'pick c-' + k, nm);
+    b.onclick = () => { FX.play('click'); m.remove(); socket.emit('move', { type: 'play', id: card.id, color: k }); };
+    grid.append(b);
+  }
+  const cancel = el('button', 'link', 'Annuler'); cancel.onclick = () => m.remove();
+  box.append(grid, cancel);
+  m.append(box);
+  m.onclick = e => { if (e.target === m) m.remove(); };
+  document.body.append(m);
+}
 // Les autres joueurs sont assis autour du tapis, dans l'ordre du jeu ; moi en bas.
 function cardTable(s, { glow, seatExtra } = {}) {
   const n = room.players.length, me = myIdx();
@@ -906,7 +1078,9 @@ const ANIM = {
       if (e.type === 'play') {
         const top = document.querySelector('.discard .top');
         if (top) top.style.opacity = '0';
-        const a = FX.fly(handOrSeat(e.p), top || document.querySelector('.discard'), () => uCard(e.card), { rotate: ((e.card.id * 47) % 30) - 15, dur: 420 });
+        const from = e.p === myIdx() && lastPlayedRect ? lastPlayedRect : handOrSeat(e.p);
+        if (e.p === myIdx()) lastPlayedRect = null;
+        const a = FX.fly(from, top || document.querySelector('.discard'), () => uCard(e.card), { rotate: ((e.card.id * 47) % 30) - 15, dur: 420 });
         FX.play('card');
         if (a) a.finished.then(() => { if (top) { top.style.opacity = ''; FX.pop(top); } }).catch(() => {});
         else if (top) top.style.opacity = '';
@@ -1012,10 +1186,10 @@ function roomEffects(prev, r) {
     const s = r.state;
     setTimeout(() => {
       if (s.draw) { FX.banner('🤝 Match nul !', 'good', 1800); FX.play('truth'); }
-      else if (s.winner === me) { FX.banner('🏆 Victoire !', 'win', 2000); FX.play('win'); FX.confetti(); FX.vibrate([80, 60, 160]); }
+      else if ((s.winners || [s.winner]).includes(me)) { FX.banner(s.winners?.length > 1 ? '🏆 Victoire d\u2019équipe !' : '🏆 Victoire !', 'win', 2000); FX.play('win'); FX.confetti(); FX.vibrate([80, 60, 160]); }
       else if (me !== -1) { FX.banner('😢 Perdu…', 'bad', 1600); FX.play('lose'); }
       else FX.banner(`🏆 ${r.players[s.winner]?.name} gagne !`, 'good', 1600);
-    }, r.game.id === 'billard' && s.shot ? (s.shot.frames.length / 100) * 1000 : 700);
+    }, r.game.id.startsWith('billard') && s.shot ? (s.shot.frames.length / 100) * 1000 : 700);
   }
   if (sameRoom && prev.state && r.state && ANIM[r.game.id]) {
     try { ANIM[r.game.id](prev.state, r.state); } catch (e) { console.error(e); }

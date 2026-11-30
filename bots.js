@@ -130,9 +130,9 @@ function dames(s, me) {
 
 // ---------- Billard : teste des tirs avec la vraie physique ----------
 function billard(s, me) {
-  const B = GAMES.billard, R = B.R;
+  const B = GAMES.billard, R = B.R, G = GAMES[s.teams ? 'billard2' : 'billard'];
   const POCK = [[0, 0], [B.W / 2, -6], [B.W, 0], [0, B.H], [B.W / 2, B.H + 6], [B.W, B.H]];
-  const group = s.groups[me];
+  const group = s.groups[me % 2];
   const mine = b => (group === 'pleines' ? b.n >= 1 && b.n <= 7 : group === 'rayées' ? b.n >= 9 : b.n !== 8 && b.n !== 0);
   const left = s.balls.filter(b => !b.in && b.n !== 0 && mine(b));
   const targets = group && !left.length ? s.balls.filter(b => b.n === 8 && !b.in) : left.length ? left : s.balls.filter(b => !b.in && b.n !== 0 && b.n !== 8);
@@ -153,10 +153,9 @@ function billard(s, me) {
   const trial = (st, shot) => {
     const t = clone(st);
     t.balls[0].in = false;
-    const err = B.move(t, me, { type: 'shoot', ...shot });
+    const err = G.move(t, me, { type: 'shoot', ...shot });
     if (typeof err === 'string') return -1e9;
-    if (t.winner === me) return 1e6;
-    if (t.winner === 1 - me) return -1e6;
+    if (t.winners) return t.winners.includes(me) ? 1e6 : -1e6;
     if (t.turn === me) return 1000;                // a empoché, rejoue
     return t.ballInHand ? -500 : 0;                // faute ou simple passage
   };
@@ -239,5 +238,5 @@ function menteurChallenge(v, me) {
   return Math.random() < p;
 }
 
-const AI = { morpion, puissance4: p4, pipopipette, dames, billard, couleurs, menteur: menteurTurn };
+const AI = { morpion, puissance4: p4, pipopipette, dames, billard, billard2: billard, couleurs, menteur: menteurTurn };
 module.exports = { AI, NAMES, menteurChallenge };

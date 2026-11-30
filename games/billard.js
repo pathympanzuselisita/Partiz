@@ -1,4 +1,4 @@
-// Billard « 8 » — 2 joueurs. La physique est simulée par le serveur,
+// Billard « 8 » — 1 contre 1, ou 2 contre 2 (équipes : joueurs 0 et 2 contre 1 et 3, on joue chacun son tour). La physique est simulée par le serveur,
 // qui envoie les positions image par image pour que tout le monde voie le même coup.
 // Pleines (1-7) contre rayées (9-15) ; la noire (8) en dernier.
 const W = 1000, H = 500, R = 11;
@@ -23,10 +23,13 @@ function rack() {
   return balls;
 }
 
-function simulate(balls) {
+// spin > 0 : coulé (la blanche continue après le choc) ; spin < 0 : rétro (elle revient en arrière)
+function simulate(balls, spin = 0) {
   const frames = [];
   const pocketed = [];
   let firstHit = null;
+  const c0 = balls[0], sp0 = Math.hypot(c0.vx, c0.vy) || 1, dir = { x: c0.vx / sp0, y: c0.vy / sp0 };
+  let spinUsed = false;
   const snap = () => frames.push(balls.flatMap(b => (b.in ? [-1, -1] : [r1(b.x), r1(b.y)])));
   for (let step = 0; step < MAX_STEPS; step++) {
     for (let s = 0; s < SUB; s++) {
@@ -45,6 +48,12 @@ function simulate(balls) {
         if (firstHit === null && (a.n === 0 || b.n === 0)) firstHit = a.n === 0 ? b.n : a.n;
         const imp = rel * 0.97;
         a.vx -= imp * nx; a.vy -= imp * ny; b.vx += imp * nx; b.vy += imp * ny;
+        // L'effet agit au premier choc de la blanche
+        if (!spinUsed && spin && (a.n === 0 || b.n === 0)) {
+          spinUsed = true;
+          const cue = a.n === 0 ? a : b, k = spin * rel * 0.75;
+          cue.vx += dir.x * k; cue.vy += dir.y * k;
+        }
       }
       // Poches puis bandes
       for (const b of balls) {
@@ -73,16 +82,20 @@ function freeSpot(balls, x, y) {
   return x >= R && x <= W - R && y >= R && y <= H - R && balls.every(b => b.in || b.n === 0 || Math.hypot(b.x - x, b.y - y) >= 2 * R + 0.5);
 }
 
-module.exports = {
-  id: 'billard', name: 'Billard', emoji: '🎱', players: 2,
-  tagline: 'Pleines contre rayées',
+const make = ({ id, name, players, tagline, teams = false }) => ({
+  id, name, emoji: '🎱', players, teams,
+  tagline,
   W, H, R,
-  init: (first = 0) => ({
+  init: (first = 0, n = players) => ({
+    n, teams,
     balls: rack().map(({ n, x, y, in: i }) => ({ n, x, y, in: i })),
     groups: [null, null], turn: first, ballInHand: true, broke: false,
-    shot: null, msg: 'Casse ! Tu peux déplacer la blanche derrière la ligne, puis vise et tire.', winner: null, draw: false,
+    shot: null, msg: 'Casse ! Tu peux déplacer la blanche derrière la ligne, puis vise et tire.', winner: null, winners: null, draw: false,
   }),
   move(s, p, mv) {
+    const n = s.n || 2, team = p % 2, nextP = (p + 1) % n;
+    const teamOf = t => Array.from({ length: n }, (_, i) => i).filter(i => i % 2 === t);
+    const win = t => { s.winners = teamOf(t); s.winner = s.winners.includes(p) ? p : s.winners[0]; };
     const cue = s.balls[0];
     if (mv.type === 'place') {
       if (!s.ballInHand) return 'Tu ne peux pas déplacer la blanche.';
@@ -96,22 +109,23 @@ module.exports = {
     if (mv.type !== 'shoot') return 'Action inconnue';
     if (cue.in) return 'Place d\'abord la bille blanche.';
     const angle = +mv.angle, power = Math.min(1, Math.max(0.03, +mv.power));
+    const spin = Math.max(-1, Math.min(1, +mv.spin || 0));
     if (!Number.isFinite(angle) || !Number.isFinite(power)) return 'Tir invalide';
 
-    const myGroup = s.groups[p];
+    const myGroup = s.groups[team];
     const left = g => s.balls.filter(b => !b.in && groupOf(b.n) === g).length;
     const onEight = myGroup && left(myGroup) === 0;
 
     const sim = s.balls.map(b => ({ ...b, vx: 0, vy: 0 }));
     const speed = 1.5 + power * 30;
     sim[0].vx = Math.cos(angle) * speed; sim[0].vy = Math.sin(angle) * speed;
-    const { frames, pocketed, firstHit } = simulate(sim);
+    const { frames, pocketed, firstHit } = simulate(sim, spin);
     s.balls = sim.map(({ n, x, y, in: i }) => ({ n, x: r1(x), y: r1(y), in: i }));
-    s.shot = { id: (s.shot?.id || 0) + Math.floor(Math.random() * 1e6) + 1, frames, angle };
+    s.shot = { id: (s.shot?.id || 0) + Math.floor(Math.random() * 1e6) + 1, frames, angle, by: p, power };
     s.ballInHand = false;
     s.broke = true;
 
-    const opp = 1 - p;
+    const opp = 1 - team;
     const cueIn = pocketed.includes(0);
     let foul = null;
     if (cueIn) foul = 'la blanche est tombée';
@@ -121,32 +135,34 @@ module.exports = {
     else if (!myGroup && firstHit === 8) foul = 'la noire touchée en premier';
 
     if (pocketed.includes(8)) {
-      if (onEight && !foul) { s.winner = p; s.msg = '🎱 Noire empochée, victoire !'; }
-      else { s.winner = opp; s.msg = '💀 Noire empochée trop tôt (ou avec une faute) : partie perdue !'; }
+      if (onEight && !foul) { win(team); s.msg = '🎱 Noire empochée, victoire !'; }
+      else { win(opp); s.msg = '💀 Noire empochée trop tôt (ou avec une faute) : partie perdue !'; }
       return { say: s.msg.replace('victoire', 'victoire de {' + s.winner + '}') };
     }
 
     const potted = pocketed.filter(n => n !== 0);
     if (!myGroup && !foul && potted.length) {
       const g = groupOf(potted[0]);
-      s.groups[p] = g; s.groups[opp] = g === 'pleines' ? 'rayées' : 'pleines';
+      s.groups[team] = g; s.groups[opp] = g === 'pleines' ? 'rayées' : 'pleines';
     }
-    const mine = s.groups[p];
+    const mine = s.groups[team];
     const scoredOwn = potted.some(n => (mine ? groupOf(n) === mine : true));
 
     if (foul) {
-      s.turn = opp; s.ballInHand = true;
+      s.turn = nextP; s.ballInHand = true;
       if (cueIn) { s.balls[0].in = true; }
       s.msg = `Faute : ${foul}. Bille en main pour l'adversaire.`;
       return { say: `⚠️ Faute de {${p}} : ${foul}.` };
     }
     if (scoredOwn) {
       s.msg = potted.length > 1 ? `${potted.length} billes empochées, rejoue !` : 'Bille empochée, rejoue !';
-      if (!myGroup && s.groups[p]) return { say: `{${p}} joue les ${s.groups[p]}, {${opp}} les ${s.groups[opp]}.` };
+      if (!myGroup && s.groups[team]) return { say: n > 2 ? `L'équipe de {${p}} joue les ${s.groups[team]}, l'autre les ${s.groups[opp]}.` : `{${p}} joue les ${s.groups[team]}, {${nextP}} les ${s.groups[opp]}.` };
       return;
     }
-    s.turn = opp;
+    s.turn = nextP;
     s.msg = potted.length ? 'Bille adverse empochée. Au suivant !' : 'Rien d\'empoché. Au suivant !';
   },
-  // On n'envoie l'animation qu'une fois : la vue est identique pour tous
-};
+});
+
+module.exports = make({ id: 'billard', name: 'Billard', players: 2, tagline: 'Pleines contre rayées' });
+module.exports.make = make;

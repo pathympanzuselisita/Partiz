@@ -4,6 +4,7 @@ const list = [
   require('./pipopipette'),
   require('./dames'),
   require('./billard'),
+  require('./billard2'),
   require('./couleurs'),
   require('./menteur'),
 ];

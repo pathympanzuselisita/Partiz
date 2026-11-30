@@ -77,7 +77,7 @@ function publicRoom(room, socketId) {
   if (state && room.game.view) state = room.game.view(state, me);
   return {
     code: room.code,
-    game: { id: room.game.id, name: room.game.name, emoji: room.game.emoji, minPlayers: minP(room.game), maxPlayers: maxP(room.game) },
+    game: { id: room.game.id, name: room.game.name, emoji: room.game.emoji, minPlayers: minP(room.game), maxPlayers: maxP(room.game), teams: !!room.game.teams },
     isPublic: room.isPublic,
     status: room.status,
     host: humans(room)[0]?.id,
@@ -139,9 +139,10 @@ function endIfOver(room) {
   const s = room.state;
   if (s.winner === null && !s.draw) return;
   room.status = 'over';
-  if (s.winner !== null) {
-    room.players[s.winner].wins++;
-    system(room, `🏆 ${room.players[s.winner].name} remporte la manche !`);
+  const winners = s.winners || (s.winner !== null ? [s.winner] : []);
+  if (winners.length) {
+    winners.forEach(i => room.players[i].wins++);
+    system(room, `🏆 ${winners.map(i => room.players[i].name).join(' et ')} ${winners.length > 1 ? 'remportent' : 'remporte'} la manche !`);
   } else system(room, 'Match nul !');
   // Les bots sont toujours partants pour une revanche
   room.players.forEach(p => p.bot && room.rematch.add(p.id));
@@ -149,7 +150,7 @@ function endIfOver(room) {
   const factor = room.players.some(p => p.bot) ? 0.5 : 1;
   room.players.forEach(async (p, i) => {
     if (!p.uid) return;
-    const result = s.draw ? 'draw' : s.winner === i ? 'win' : 'loss';
+    const result = s.draw ? 'draw' : winners.includes(i) ? 'win' : 'loss';
     try {
       const r = await db.recordResult(p.uid, room.game.id, result, factor);
       if (!r) return;
@@ -218,7 +219,7 @@ function scheduleBots(room) {
   if (!bot?.bot) return;
   let delay = 700 + Math.random() * 600;
   if (room.game.id === 'menteur') delay = 2200 + Math.random() * 800;       // laisse le temps d'accuser
-  if (room.game.id === 'billard' && s.shot) delay = (s.shot.frames.length / 100) * 1000 + 900; // attend la fin de l'animation
+  if (room.game.id.startsWith('billard') && s.shot) delay = (s.shot.frames.length / 100) * 1000 + 900; // attend la fin de l'animation
   room.botTimer = setTimeout(() => {
     if (!alive()) return;
     let moves;
@@ -266,8 +267,8 @@ function joinRoom(socket, room) {
   if (room.status === 'waiting' && free) {
     room.players.push(makePlayer(socket, room));
     system(room, `${socket.data.name} a rejoint la partie.`);
-    // Jeux à 2 : la partie démarre dès que le salon est plein
-    if (room.players.length === maxP(room.game)) startGame(room);
+    // Jeux à nombre fixe de joueurs : la partie démarre dès que la table est pleine
+    if (room.players.length === maxP(room.game) && minP(room.game) === maxP(room.game)) startGame(room);
   } else {
     // Partie en cours ou complète : on regarde, et on prend place à la manche suivante
     room.spectators.push({ id: socket.id, name: socket.data.name, player: makePlayer(socket, room) });
@@ -310,7 +311,7 @@ function leaveRoom(socket) {
     rooms.delete(room.code);
   } else if (idx !== -1) {
     seatSpectators(room);
-    if (maxP(room.game) === 2 && room.players.length === 2) startGame(room);
+    if (minP(room.game) === maxP(room.game) && room.players.length === maxP(room.game)) startGame(room);
     broadcast(room);
   } else broadcast(room);
   broadcastStats();
@@ -343,7 +344,7 @@ io.use(async (socket, next) => {
 io.on('connection', socket => {
   const user = socket.data.user;
   socket.data.name = user ? user.name : `Invité${Math.floor(Math.random() * 900 + 100)}`;
-  socket.emit('games', Object.values(GAMES).map(g => ({ id: g.id, name: g.name, emoji: g.emoji, minPlayers: minP(g), maxPlayers: maxP(g), tagline: g.tagline })));
+  socket.emit('games', Object.values(GAMES).map(g => ({ id: g.id, name: g.name, emoji: g.emoji, minPlayers: minP(g), maxPlayers: maxP(g), tagline: g.tagline, teams: !!g.teams })));
   broadcastStats();
 
   socket.on('setName', name => {
@@ -360,7 +361,7 @@ io.on('connection', socket => {
     rooms.set(room.code, room);
     joinRoom(socket, room);
     if (bots) {
-      const n = maxP(game) === 2 ? 1 : Math.min(2, maxP(game) - 1);
+      const n = minP(game) === maxP(game) ? maxP(game) - 1 : Math.min(2, maxP(game) - 1);
       for (let i = 0; i < n; i++) addBot(room);
       if (room.players.length === maxP(game)) startGame(room);
       broadcast(room);
@@ -405,7 +406,7 @@ io.on('connection', socket => {
     const room = hostRoom();
     if (!room || room.status === 'playing') return;
     if (!addBot(room)) return socket.emit('toast', 'La table est complète.');
-    if (room.status === 'waiting' && room.players.length === maxP(room.game) && maxP(room.game) === 2) startGame(room);
+    if (room.status === 'waiting' && room.players.length === maxP(room.game) && minP(room.game) === maxP(room.game)) startGame(room);
     broadcast(room); broadcastStats();
   });
 
@@ -436,6 +437,16 @@ io.on('connection', socket => {
     if (p === -1) return socket.emit('toast', 'Tu regardes cette manche : tu joueras à la prochaine.');
     const err = applyMove(room, p, payload);
     if (err) socket.emit('toast', err);
+  });
+
+  // Billard : la visée du joueur est montrée en direct aux autres (rien n'est joué)
+  socket.on('aim', a => {
+    const room = rooms.get(socket.data.room);
+    if (!room || room.status !== 'playing' || !room.game.id.startsWith('billard') || !a) return;
+    const p = room.players.findIndex(pl => pl.id === socket.id);
+    if (p !== room.state.turn) return;
+    const num = (v, lo, hi) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, +v)) : null);
+    socket.to(room.code).emit('aim', { p, angle: num(a.angle, -10, 10), power: num(a.power, 0, 1), spin: num(a.spin, -1, 1), x: num(a.x, -50, 1050), y: num(a.y, -50, 550) });
   });
 
   socket.on('rematch', () => {
