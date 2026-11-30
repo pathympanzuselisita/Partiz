@@ -1,7 +1,7 @@
 # Déploiement Fly.io à Paris (région cdg) — alternative à Render pour une latence minimale en France.
 #   fly launch --no-deploy --copy-config      (crée l'application à partir de ce fichier)
 #   fly deploy
-app = "ludipote"
+app = "partiz"
 primary_region = "cdg"
 
 [env]

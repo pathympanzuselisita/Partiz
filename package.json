@@ -1,5 +1,5 @@
 {
-  "name": "ludipote",
+  "name": "partiz",
   "version": "0.1.0",
   "description": "Mini-jeux multijoueur en temps réel avec chat",
   "main": "server.js",

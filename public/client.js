@@ -9,11 +9,11 @@ const selected = {};
 let stats = { online: 0, waiting: {} };
 
 // ---------- Pseudo ----------
-const saved = (() => { try { return localStorage.getItem('ludipote-name'); } catch { return null; } })();
+const saved = (() => { try { return localStorage.getItem('partiz-name'); } catch { return null; } })();
 if (saved) $('name').value = saved;
 function sendName() {
   const n = $('name').value.trim();
-  if (n) { socket.emit('setName', n); try { localStorage.setItem('ludipote-name', n); } catch {} }
+  if (n) { socket.emit('setName', n); try { localStorage.setItem('partiz-name', n); } catch {} }
 }
 $('name').addEventListener('change', sendName);
 socket.on('connect', () => {
@@ -439,7 +439,7 @@ function poolFrame(now) {
   // Positions : animation en cours ou état final
   let pos = s.balls.map(b => ({ ...b }));
   if (pool.anim) {
-    const f = pool.anim.frames, i = Math.floor((now - pool.anim.start) / 1000 * 100);
+    const f = pool.anim.frames, i = Math.max(0, Math.floor((now - pool.anim.start) / 1000 * 100));
     if (i >= f.length) { pool.anim = null; renderRoom(); return; }
     pos = s.balls.map((b, k) => ({ n: b.n, x: f[i][2 * k], y: f[i][2 * k + 1], in: f[i][2 * k] === -1 }));
   }

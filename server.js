@@ -216,4 +216,4 @@ io.on('connection', socket => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Ludipote en ligne sur http://localhost:${PORT}`));
+server.listen(PORT, () => console.log(`Partiz en ligne sur http://localhost:${PORT}`));

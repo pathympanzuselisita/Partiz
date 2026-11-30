@@ -1,4 +1,4 @@
-# 🎲 Ludipote
+# 🎲 Partiz
 
 Site de mini-jeux multijoueur en temps réel avec chat (Node.js + Socket.IO).
 
@@ -9,7 +9,7 @@ Puis ouvrir http://localhost:3000 (dans deux onglets pour tester seul).
 
 ## Mettre en ligne
 - **Render** (comme Sniper Arena) : sur render.com, *New > Blueprint*, choisir ce dépôt. Le fichier `render.yaml` fait le reste.
-  L'adresse sera du type `https://ludipote.onrender.com`.
+  L'adresse sera du type `https://partiz.onrender.com`.
 - **Fly.io** (serveurs à Paris) : `fly launch --no-deploy --copy-config` puis `fly deploy`.
 - Vérification : `/api/health` répond `{"ok":true,...}`.
 
