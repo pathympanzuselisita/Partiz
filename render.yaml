@@ -1,23 +1,17 @@
-# Déploiement Render (Blueprint) : New > Blueprint > sélectionner ce dépôt.
-# Même principe que Sniper Arena.
-# ⚠️ Offre gratuite : le disque n'est pas permanent, les profils / niveaux / photos sont effacés
-#    à chaque mise en veille ou mise à jour. Pour les conserver (comme Sniper Arena) :
-#    remplacer "plan: free" par "plan: starter" et décommenter les lignes "disk" et DATA_DIR ci-dessous.
+# Déploiement Render (Blueprint) : New > Blueprint > sélectionner ce dépôt (même principe que Sniper Arena).
+# Les profils / niveaux / photos sont stockés dans une base PostgreSQL gratuite chez Neon (neon.tech) :
+# Render demande la valeur de DATABASE_URL lors de la création (chaîne de connexion copiée depuis Neon).
 services:
   - type: web
     name: partiz
     runtime: node
     region: frankfurt        # Europe ; la région d'un service ne se modifie pas après sa création
-    plan: free
+    plan: free               # la base étant chez Neon, rien n'est perdu quand le serveur s'endort
     buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
         value: "22"
-      # - key: DATA_DIR
-      #   value: /data
-    # disk:
-    #   name: partiz-data
-    #   mountPath: /data
-    #   sizeGB: 1
+      - key: DATABASE_URL    # secret : à coller depuis Neon (Connection string), jamais dans le dépôt
+        sync: false

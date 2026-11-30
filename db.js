@@ -1,36 +1,63 @@
-// Base de données des profils (SQLite intégré à Node, comme Sniper Arena).
-// Les fichiers sont dans DATA_DIR (par défaut ./data) : sur Render, un disque permanent monté sur /data.
+// Base de données des profils.
+// - En ligne : PostgreSQL (Neon) si la variable DATABASE_URL est définie.
+// - En local : SQLite intégré à Node, fichier dans DATA_DIR (par défaut ./data).
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { DatabaseSync } = require('node:sqlite');
 
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-fs.mkdirSync(DATA_DIR, { recursive: true });
-const db = new DatabaseSync(path.join(DATA_DIR, 'partiz.db'));
-db.exec(`
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
+const PG = !!process.env.DATABASE_URL;
+let q; // q(sql avec des « ? », paramètres) -> Promise<lignes>
+
+if (PG) {
+  const { Pool, types } = require('pg');
+  types.setTypeParser(20, v => Number(v)); // BIGINT -> nombre
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 5,
+    ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL) ? false : { rejectUnauthorized: true },
+  });
+  pool.on('error', e => console.error('PostgreSQL :', e.message));
+  q = async (sql, params = []) => {
+    let i = 0;
+    return (await pool.query(sql.replace(/\?/g, () => `$${++i}`), params)).rows;
+  };
+} else {
+  const { DatabaseSync } = require('node:sqlite');
+  const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const db = new DatabaseSync(path.join(DATA_DIR, 'partiz.db'));
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  q = async (sql, params = []) => db.prepare(sql).all(...params);
+}
+
+const SCHEMA = PG ? `
 CREATE TABLE IF NOT EXISTS users (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  salt TEXT NOT NULL, hash TEXT NOT NULL,
-  xp INTEGER NOT NULL DEFAULT 0,
-  wins INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL DEFAULT 0,
-  avatar BLOB, avatar_v INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
-);
+  id SERIAL PRIMARY KEY, name TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL,
+  xp INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL DEFAULT 0,
+  avatar BYTEA, avatar_v INTEGER NOT NULL DEFAULT 0, created_at BIGINT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS users_name ON users (lower(name));
 CREATE TABLE IF NOT EXISTS sessions (
-  token_hash TEXT PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  expires_at INTEGER NOT NULL
-);
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS game_stats (
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  game TEXT NOT NULL, played INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (user_id, game)
-);
-`);
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, game TEXT NOT NULL,
+  played INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, game));
+` : `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL,
+  xp INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL DEFAULT 0,
+  avatar BLOB, avatar_v INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS users_name ON users (lower(name));
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS game_stats (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, game TEXT NOT NULL,
+  played INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, game));
+`;
+const ready = (async () => {
+  for (const stmt of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) await q(stmt);
+  console.log(`Base de données prête (${PG ? 'PostgreSQL / Neon' : 'SQLite local'})`);
+})();
+const one = async (sql, params) => (await q(sql, params))[0];
 
 const SESSION_MS = 90 * 24 * 3600 * 1000;
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -48,6 +75,8 @@ function levelInfo(xp) {
 }
 const XP = { win: 100, draw: 40, loss: 20 };
 
+// Colonnes utiles sans la photo (lourde)
+const COLS = 'id, name, xp, wins, games, avatar_v, created_at';
 function publicUser(u) {
   if (!u) return null;
   return {
@@ -56,12 +85,12 @@ function publicUser(u) {
     ...levelInfo(u.xp),
   };
 }
-const getUser = id => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+const getUser = id => one(`SELECT ${COLS} FROM users WHERE id = ?`, [id]);
 
-function createSession(userId) {
+async function createSession(userId) {
   const token = crypto.randomBytes(32).toString('base64url');
-  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(sha(token), userId, Date.now() + SESSION_MS);
+  await q('DELETE FROM sessions WHERE expires_at < ?', [Date.now()]);
+  await q('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', [sha(token), userId, Date.now() + SESSION_MS]);
   return token;
 }
 
@@ -76,69 +105,77 @@ function checkPass(pw) {
   return pw;
 }
 
-function register(name, password) {
+async function register(name, password) {
+  await ready;
   const n = checkName(name); checkPass(password);
-  if (db.prepare('SELECT 1 FROM users WHERE name = ?').get(n)) throw new HttpError(409, 'Ce pseudo est déjà pris.');
+  if (await one('SELECT 1 AS x FROM users WHERE lower(name) = lower(?)', [n])) throw new HttpError(409, 'Ce pseudo est déjà pris.');
   const { salt, hash } = hashPass(password);
-  const { lastInsertRowid: id } = db.prepare('INSERT INTO users (name, salt, hash, created_at) VALUES (?, ?, ?, ?)').run(n, salt, hash, Date.now());
-  return { token: createSession(Number(id)), user: publicUser(getUser(id)) };
+  let row;
+  try {
+    row = await one('INSERT INTO users (name, salt, hash, created_at) VALUES (?, ?, ?, ?) RETURNING id', [n, salt, hash, Date.now()]);
+  } catch (e) {
+    if (/unique/i.test(e.message)) throw new HttpError(409, 'Ce pseudo est déjà pris.');
+    throw e;
+  }
+  return { token: await createSession(row.id), user: publicUser(await getUser(row.id)) };
 }
 
-function login(name, password) {
-  const u = db.prepare('SELECT * FROM users WHERE name = ?').get(String(name ?? '').trim());
+async function login(name, password) {
+  await ready;
+  const u = await one('SELECT * FROM users WHERE lower(name) = lower(?)', [String(name ?? '').trim()]);
   const ok = u && typeof password === 'string' &&
     crypto.timingSafeEqual(Buffer.from(hashPass(password, u.salt).hash, 'hex'), Buffer.from(u.hash, 'hex'));
   if (!ok) throw new HttpError(401, 'Pseudo ou mot de passe incorrect.');
-  return { token: createSession(u.id), user: publicUser(u) };
+  return { token: await createSession(u.id), user: publicUser(u) };
 }
 
-function userFromToken(token) {
+async function userFromToken(token) {
   if (typeof token !== 'string' || token.length < 20 || token.length > 100) return null;
-  const s = db.prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?').get(sha(token));
+  await ready;
+  const s = await one('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?', [sha(token)]);
   if (!s || s.expires_at < Date.now()) return null;
-  return getUser(s.user_id) || null;
+  return (await getUser(s.user_id)) || null;
 }
-const logout = token => db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(String(token)));
+const logout = token => q('DELETE FROM sessions WHERE token_hash = ?', [sha(String(token))]);
 
-// Photo : JPEG ou PNG envoyée en data URL, déjà réduite par le navigateur (max 200 Ko)
-function setAvatar(userId, dataUrl) {
+// Photo : JPEG / PNG / WebP envoyée en data URL, déjà réduite par le navigateur (max 200 Ko)
+async function setAvatar(userId, dataUrl) {
   const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl ?? ''));
   if (!m) throw new HttpError(400, 'Image invalide.');
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length > 200 * 1024) throw new HttpError(413, 'Image trop lourde.');
   const magic = { jpeg: [0xff, 0xd8], png: [0x89, 0x50], webp: [0x52, 0x49] }[m[1]];
   if (buf[0] !== magic[0] || buf[1] !== magic[1]) throw new HttpError(400, 'Image invalide.');
-  db.prepare('UPDATE users SET avatar = ?, avatar_v = avatar_v + 1 WHERE id = ?').run(buf, userId);
-  return publicUser(getUser(userId));
+  await q('UPDATE users SET avatar = ?, avatar_v = avatar_v + 1 WHERE id = ?', [buf, userId]);
+  return publicUser(await getUser(userId));
 }
-function getAvatar(userId) {
-  const r = db.prepare('SELECT avatar FROM users WHERE id = ?').get(userId);
+async function getAvatar(userId) {
+  const r = await one('SELECT avatar FROM users WHERE id = ?', [userId]);
   if (!r || !r.avatar) return null;
   const b = Buffer.from(r.avatar);
-  const type = b[0] === 0xff ? 'image/jpeg' : b[0] === 0x89 ? 'image/png' : 'image/webp';
-  return { buf: b, type };
+  return { buf: b, type: b[0] === 0xff ? 'image/jpeg' : b[0] === 0x89 ? 'image/png' : 'image/webp' };
 }
 
-// Fin de partie : résultat 'win' | 'draw' | 'loss'. Renvoie l'ancien et le nouveau niveau.
-function recordResult(userId, game, result) {
-  const before = getUser(userId);
+// Fin de partie : résultat 'win' | 'draw' | 'loss'
+async function recordResult(userId, game, result) {
+  const before = await getUser(userId);
   if (!before) return null;
-  const gain = XP[result];
-  db.prepare('UPDATE users SET xp = xp + ?, games = games + 1, wins = wins + ? WHERE id = ?').run(gain, result === 'win' ? 1 : 0, userId);
-  db.prepare(`INSERT INTO game_stats (user_id, game, played, wins) VALUES (?, ?, 1, ?)
-    ON CONFLICT(user_id, game) DO UPDATE SET played = played + 1, wins = wins + excluded.wins`).run(userId, game, result === 'win' ? 1 : 0);
-  const after = publicUser(getUser(userId));
+  const gain = XP[result], w = result === 'win' ? 1 : 0;
+  await q('UPDATE users SET xp = xp + ?, games = games + 1, wins = wins + ? WHERE id = ?', [gain, w, userId]);
+  await q(`INSERT INTO game_stats (user_id, game, played, wins) VALUES (?, ?, 1, ?)
+    ON CONFLICT (user_id, game) DO UPDATE SET played = game_stats.played + 1, wins = game_stats.wins + excluded.wins`, [userId, game, w]);
+  const after = publicUser(await getUser(userId));
   return { gain, user: after, levelUp: after.level > levelOf(before.xp) };
 }
 
-function profile(name) {
-  const u = db.prepare('SELECT * FROM users WHERE name = ?').get(String(name ?? ''));
+async function profile(name) {
+  const u = await one(`SELECT ${COLS} FROM users WHERE lower(name) = lower(?)`, [String(name ?? '')]);
   if (!u) throw new HttpError(404, 'Joueur introuvable.');
-  const stats = db.prepare('SELECT game, played, wins FROM game_stats WHERE user_id = ? ORDER BY played DESC').all(u.id);
-  const rank = db.prepare('SELECT COUNT(*) AS n FROM users WHERE xp > ?').get(u.xp).n + 1;
+  const stats = await q('SELECT game, played, wins FROM game_stats WHERE user_id = ? ORDER BY played DESC', [u.id]);
+  const rank = Number((await one('SELECT COUNT(*) AS n FROM users WHERE xp > ?', [u.xp])).n) + 1;
   return { ...publicUser(u), stats, rank, since: u.created_at };
 }
 
-const leaderboard = () => db.prepare('SELECT * FROM users ORDER BY xp DESC, wins DESC, id LIMIT 10').all().map(publicUser);
+const leaderboard = async () => (await q(`SELECT ${COLS} FROM users ORDER BY xp DESC, wins DESC, id LIMIT 10`)).map(publicUser);
 
-module.exports = { HttpError, register, login, logout, userFromToken, publicUser, setAvatar, getAvatar, recordResult, profile, leaderboard, levelInfo, DATA_DIR };
+module.exports = { HttpError, ready, register, login, logout, userFromToken, publicUser, setAvatar, getAvatar, recordResult, profile, leaderboard, levelInfo, PG };

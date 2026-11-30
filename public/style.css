@@ -314,3 +314,10 @@ button.pcard:not(:disabled):hover { transform: translateY(-5px); }
 .lu-level { font-size: 3rem; font-weight: 700; color: var(--accent); text-shadow: 0 4px 0 rgba(0,0,0,.3); }
 @keyframes luIn { from { opacity: 0; transform: scale(.8); } }
 @keyframes spin { from { transform: scale(0) rotate(-180deg); } 70% { transform: scale(1.3) rotate(15deg); } }
+
+/* Icônes des jeux */
+.game-icon { width: 96px; height: 96px; border-radius: 22px; box-shadow: 0 8px 20px rgba(0,0,0,.35); transition: transform .2s; }
+.card:hover .game-icon { transform: rotate(-4deg) scale(1.05); }
+.room-title span, #roomGame { display: inline-flex; align-items: center; gap: 10px; }
+.room-icon { width: 40px; height: 40px; border-radius: 10px; }
+@media (max-width: 480px) { .game-icon { width: 76px; height: 76px; border-radius: 18px; } }

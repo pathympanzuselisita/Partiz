@@ -47,7 +47,8 @@ function renderGames() {
   const box = $('gameList'); box.innerHTML = '';
   for (const g of games) {
     const card = el('div', 'card');
-    card.append(el('div', 'emoji', g.emoji), el('h3', null, g.name));
+    const icon = el('img', 'game-icon'); icon.src = `img/jeux/${g.id}.png`; icon.alt = '';
+    card.append(icon, el('h3', null, g.name));
     const w = stats.waiting[g.id] || 0;
     const range = g.minPlayers === g.maxPlayers ? g.maxPlayers : `${g.minPlayers} à ${g.maxPlayers}`;
     card.append(el('div', 'meta', (g.tagline ? g.tagline + ' · ' : '') + (w ? `${w} en attente` : `${range} joueurs`)));
@@ -83,7 +84,9 @@ socket.on('room', r => {
   prevRoom = room; room = r;
   $('home').classList.add('hidden'); $('room').classList.remove('hidden');
   history.replaceState(null, '', `/?salon=${r.code}`);
-  $('roomGame').textContent = `${r.game.emoji} ${r.game.name}`;
+  $('roomGame').innerHTML = '';
+  const ri = el('img', 'room-icon'); ri.src = `img/jeux/${r.game.id}.png`; ri.alt = '';
+  $('roomGame').append(ri, document.createTextNode(r.game.name));
   $('roomCode').textContent = r.code;
   renderRoom();
 });

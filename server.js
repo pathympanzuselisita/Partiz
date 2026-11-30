@@ -17,9 +17,9 @@ app.get('/api/health', (req, res) => res.json({ ok: true, rooms: rooms.size, onl
 
 // ---------- API des profils ----------
 const tokenOf = req => (req.headers.authorization || '').replace(/^Bearer /, '');
-const auth = req => { const u = db.userFromToken(tokenOf(req)); if (!u) throw new db.HttpError(401, 'Session expirée, reconnecte-toi.'); return u; };
-const api = fn => (req, res) => {
-  try { res.json(fn(req)); }
+const auth = async req => { const u = await db.userFromToken(tokenOf(req)); if (!u) throw new db.HttpError(401, 'Session expirée, reconnecte-toi.'); return u; };
+const api = fn => async (req, res) => {
+  try { res.json(await fn(req)); }
   catch (e) {
     if (!(e instanceof db.HttpError)) console.error(e);
     res.status(e.status || 500).json({ error: e instanceof db.HttpError ? e.message : 'Erreur du serveur.' });
@@ -34,20 +34,22 @@ const limit = req => {
 };
 app.post('/api/register', api(req => { limit(req); return db.register(req.body?.name, req.body?.password); }));
 app.post('/api/login', api(req => { limit(req); return db.login(req.body?.name, req.body?.password); }));
-app.post('/api/logout', api(req => { db.logout(tokenOf(req)); return { ok: true }; }));
-app.get('/api/me', api(req => ({ user: db.publicUser(auth(req)) })));
-app.post('/api/avatar', api(req => {
-  const user = db.setAvatar(auth(req).id, req.body?.image);
+app.post('/api/logout', api(async req => { await db.logout(tokenOf(req)); return { ok: true }; }));
+app.get('/api/me', api(async req => ({ user: db.publicUser(await auth(req)) })));
+app.post('/api/avatar', api(async req => {
+  const user = await db.setAvatar((await auth(req)).id, req.body?.image);
   refreshUserEverywhere(user);
   return { user };
 }));
-app.get('/api/avatar/:id', (req, res) => {
-  const a = db.getAvatar(Number(req.params.id));
-  if (!a) return res.status(404).end();
-  res.set('Cache-Control', 'public, max-age=31536000, immutable').type(a.type).send(a.buf);
+app.get('/api/avatar/:id', async (req, res) => {
+  try {
+    const a = await db.getAvatar(Number(req.params.id) || 0);
+    if (!a) return res.status(404).end();
+    res.set('Cache-Control', 'public, max-age=31536000, immutable').type(a.type).send(a.buf);
+  } catch (e) { console.error(e); res.status(500).end(); }
 });
 app.get('/api/profile/:name', api(req => db.profile(req.params.name)));
-app.get('/api/leaderboard', api(() => ({ top: db.leaderboard() })));
+app.get('/api/leaderboard', api(async () => ({ top: await db.leaderboard() })));
 
 const COLORS = ['#ff5d73', '#3fa7ff', '#3ddc84', '#ffb03d', '#b47cff', '#ff7ad9'];
 const minP = g => g.minPlayers || g.players || 2;
@@ -114,19 +116,22 @@ function endIfOver(room) {
     system(room, `🏆 ${room.players[s.winner].name} remporte la manche !`);
   } else system(room, 'Match nul !');
   // XP et niveaux pour les joueurs qui ont un profil
-  room.players.forEach((p, i) => {
+  room.players.forEach(async (p, i) => {
     if (!p.uid) return;
     const result = s.draw ? 'draw' : s.winner === i ? 'win' : 'loss';
-    const r = db.recordResult(p.uid, room.game.id, result);
-    if (!r) return;
-    p.level = r.user.level;
-    io.to(p.id).emit('xp', { gain: r.gain, result, levelUp: r.levelUp, user: r.user });
-    if (r.levelUp) system(room, `⭐ ${p.name} passe au niveau ${r.user.level} !`);
+    try {
+      const r = await db.recordResult(p.uid, room.game.id, result);
+      if (!r) return;
+      refreshUserEverywhere(r.user);
+      io.to(p.id).emit('xp', { gain: r.gain, result, levelUp: r.levelUp, user: r.user });
+      if (r.levelUp) system(room, `⭐ ${p.name} passe au niveau ${r.user.level} !`);
+    } catch (e) { console.error('XP :', e.message); }
   });
 }
 
 // Met à jour la photo / le niveau affichés dans les salons après une modification du profil
 function refreshUserEverywhere(user) {
+  for (const sock of io.sockets.sockets.values()) if (sock.data.user?.id === user.id) sock.data.user = user;
   for (const room of rooms.values()) {
     let changed = false;
     for (const p of room.players) if (p.uid === user.id) { p.avatar = user.avatar; p.level = user.level; changed = true; }
@@ -142,7 +147,7 @@ function joinRoom(socket, room) {
   leaveRoom(socket);
   room.players.push({
     id: socket.id, name: socket.data.name, color: COLORS[room.players.length], wins: 0,
-    uid: user?.id || null, level: user ? db.levelInfo(user.xp).level : null, avatar: user ? db.publicUser(user).avatar : null,
+    uid: user?.id || null, level: user?.level || null, avatar: user?.avatar || null,
   });
   socket.join(room.code);
   socket.data.room = room.code;
@@ -187,10 +192,15 @@ function broadcastStats() {
   io.emit('stats', { online: io.engine.clientsCount, waiting });
 }
 
+// Profil connecté (jeton envoyé à la connexion) ou invité
+io.use(async (socket, next) => {
+  try { socket.data.user = db.publicUser(await db.userFromToken(socket.handshake.auth?.token)); }
+  catch (e) { console.error('Connexion :', e.message); socket.data.user = null; }
+  next();
+});
+
 io.on('connection', socket => {
-  // Profil connecté (jeton envoyé à la connexion) ou invité
-  const user = db.userFromToken(socket.handshake.auth?.token);
-  socket.data.user = user;
+  const user = socket.data.user;
   socket.data.name = user ? user.name : `Invité${Math.floor(Math.random() * 900 + 100)}`;
   socket.emit('games', Object.values(GAMES).map(g => ({ id: g.id, name: g.name, emoji: g.emoji, minPlayers: minP(g), maxPlayers: maxP(g), tagline: g.tagline })));
   broadcastStats();
@@ -281,5 +291,6 @@ io.on('connection', socket => {
   socket.on('disconnect', () => { leaveRoom(socket); broadcastStats(); });
 });
 
+db.ready.catch(e => { console.error('Impossible de se connecter à la base de données :', e.message); process.exit(1); });
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => console.log(`Partiz en ligne sur http://localhost:${PORT}`));

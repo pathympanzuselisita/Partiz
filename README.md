@@ -12,8 +12,10 @@ Puis ouvrir http://localhost:3000 (dans deux onglets pour tester seul).
   L'adresse sera du type `https://partiz.onrender.com`.
 - **Fly.io** (serveurs à Paris) : `fly launch --no-deploy --copy-config` puis `fly deploy`.
 - Vérification : `/api/health` répond `{"ok":true,...}`.
-- Base de données : SQLite intégré à Node (≥ 22.13), fichier `partiz.db` dans `DATA_DIR` (défaut `./data`).
-  Sur l'offre gratuite de Render ce dossier est effacé à chaque redémarrage : voir `render.yaml` pour activer un disque permanent.
+- Base de données :
+  - **En ligne : PostgreSQL chez Neon** (gratuit, données conservées). Créer un projet sur neon.tech (région Europe, Frankfurt),
+    copier la *Connection string* et la coller dans la variable `DATABASE_URL` sur Render. Les tables sont créées automatiquement.
+  - **En local** (sans `DATABASE_URL`) : SQLite intégré à Node (≥ 22.13), fichier `partiz.db` dans `DATA_DIR` (défaut `./data`).
 
 ## Fonctionnalités
 - Profils : pseudo + mot de passe, photo de profil, niveaux et XP (victoire +100, nul +40, défaite +20 ; passer du niveau N au N+1 demande 100 × N XP), fiche profil avec statistiques par jeu, classement
