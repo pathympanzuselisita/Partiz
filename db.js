@@ -87,7 +87,7 @@ function publicUser(u) {
   if (!u) return null;
   return {
     id: u.id, name: u.name, wins: u.wins, games: u.games,
-    avatar: u.avatar_v ? `/api/avatar/${u.id}?v=${u.avatar_v}` : null,
+    avatar: u.avatar_v > 0 ? `/api/avatar/${u.id}?v=${u.avatar_v}` : null, // négatif : photo retirée
     ...levelInfo(u.xp),
   };
 }
@@ -160,9 +160,10 @@ async function pguLogin(c, fetchAvatar) {
   if (c.av && c.av !== u.pgu_av && fetchAvatar) {
     try {
       const buf = await fetchAvatar(c.avatar);
-      if (buf) await q('UPDATE users SET avatar = ?, avatar_v = avatar_v + 1, pgu_av = ? WHERE id = ?', [buf, c.av, u.id]);
+      if (buf) await q('UPDATE users SET avatar = ?, avatar_v = ABS(avatar_v) + 1, pgu_av = ? WHERE id = ?', [buf, c.av, u.id]);
     } catch (e) { console.error('Photo PGU :', e.message); }
   }
+  else if (!c.av && u.pgu_av) await q('UPDATE users SET avatar = NULL, avatar_v = -(ABS(avatar_v) + 1), pgu_av = 0 WHERE id = ?', [u.id]); // photo retirée sur PGU
   return { token: await createSession(u.id), user: publicUser(await getUser(u.id)) };
 }
 
@@ -176,7 +177,7 @@ async function setAvatar(userId, dataUrl) {
   if (buf.length > 200 * 1024) throw new HttpError(413, 'Image trop lourde.');
   const magic = { jpeg: [0xff, 0xd8], png: [0x89, 0x50], webp: [0x52, 0x49] }[m[1]];
   if (buf[0] !== magic[0] || buf[1] !== magic[1]) throw new HttpError(400, 'Image invalide.');
-  await q('UPDATE users SET avatar = ?, avatar_v = avatar_v + 1 WHERE id = ?', [buf, userId]);
+  await q('UPDATE users SET avatar = ?, avatar_v = ABS(avatar_v) + 1 WHERE id = ?', [buf, userId]);
   return publicUser(await getUser(userId));
 }
 async function getAvatar(userId) {
