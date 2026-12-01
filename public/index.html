@@ -68,6 +68,7 @@
       <button id="leaveBtn" class="btn ghost">← Quitter</button>
       <div class="room-title"><span id="roomGame"></span> <span id="roomVis" class="vis"></span></div>
       <button id="copyBtn" class="btn ghost" title="Copier le lien d'invitation">Code : <b id="roomCode"></b> 📋</button>
+      <button id="inviteFriendsBtn" class="btn ghost hidden" title="Inviter un ami PGU dans ce salon">👥 Inviter un ami</button>
     </div>
 
     <div class="room-grid">
@@ -104,6 +105,12 @@
   <div id="profileModal" class="modal hidden">
     <div class="modal-card" id="profileCard"></div>
   </div>
+
+  <!-- Amis PGU -->
+  <div id="friendsModal" class="modal hidden">
+    <div class="modal-card" id="friendsCard"></div>
+  </div>
+  <div id="inviteCard" class="invite-card hidden"></div>
 
   <!-- Passage de niveau -->
   <div id="levelUp" class="levelup hidden"></div>

@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS game_stats (
 const ready = (async () => {
   for (const stmt of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) await q(stmt);
   // Profil PGU (Pathy's Gaming Universe) relié au profil Partiz
-  for (const col of ['pgu_id TEXT', 'pgu_av INTEGER NOT NULL DEFAULT 0']) {
+  for (const col of ['pgu_id TEXT', 'pgu_av INTEGER NOT NULL DEFAULT 0', 'pgu_friends TEXT']) {
     try { await q(`ALTER TABLE users ADD COLUMN ${PG ? 'IF NOT EXISTS ' : ''}${col}`); }
     catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
   }
@@ -164,7 +164,18 @@ async function pguLogin(c, fetchAvatar) {
     } catch (e) { console.error('Photo PGU :', e.message); }
   }
   else if (!c.av && u.pgu_av) await q('UPDATE users SET avatar = NULL, avatar_v = -(ABS(avatar_v) + 1), pgu_av = 0 WHERE id = ?', [u.id]); // photo retirée sur PGU
+  // Amis PGU (identifiants), gardés pour le panneau « Amis PGU »
+  if (Array.isArray(c.friends)) await q('UPDATE users SET pgu_friends = ? WHERE id = ?', [JSON.stringify(c.friends.filter(x => typeof x === 'string' && x.length <= 64).slice(0, 300)), u.id]);
   return { token: await createSession(u.id), user: publicUser(await getUser(u.id)) };
+}
+
+// Amis PGU qui ont déjà un profil Partiz (+ nombre de ceux qui ne sont pas encore venus)
+async function pguFriends(userId) {
+  const r = await one('SELECT pgu_friends FROM users WHERE id = ?', [userId]);
+  let ids = []; try { ids = JSON.parse(r?.pgu_friends || '[]'); } catch {}
+  if (!ids.length) return { friends: [], missing: 0 };
+  const rows = await q(`SELECT ${COLS} FROM users WHERE pgu_id IN (${ids.map(() => '?').join(',')})`, ids);
+  return { friends: rows.map(publicUser).sort((a, b) => a.name.localeCompare(b.name, 'fr')), missing: ids.length - rows.length };
 }
 
 const logout = token => q('DELETE FROM sessions WHERE token_hash = ?', [sha(String(token))]);
@@ -209,4 +220,4 @@ async function profile(name) {
 
 const leaderboard = async () => (await q(`SELECT ${COLS} FROM users ORDER BY xp DESC, wins DESC, id LIMIT 10`)).map(publicUser);
 
-module.exports = { HttpError, ready, register, login, pguLogin, logout, userFromToken, publicUser, setAvatar, getAvatar, recordResult, profile, leaderboard, levelInfo, PG };
+module.exports = { HttpError, ready, register, login, pguLogin, pguFriends, logout, userFromToken, publicUser, setAvatar, getAvatar, recordResult, profile, leaderboard, levelInfo, PG };

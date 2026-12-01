@@ -849,6 +849,7 @@ function setSession(t, user) {
 }
 
 function renderMe() {
+  $('inviteFriendsBtn').classList.toggle('hidden', !me);
   const chip = $('meChip');
   chip.innerHTML = '';
   $('authBox').classList.toggle('hidden', !!me);
@@ -865,7 +866,9 @@ function renderMe() {
   const lv = el('div', 'level-line'); lv.append(el('span', 'lvl big', `Niveau ${me.level}`), el('span', 'muted', `${me.wins} victoire${me.wins > 1 ? 's' : ''} · ${me.games} partie${me.games > 1 ? 's' : ''}`));
   txt.append(lv, xpBar(me, true));
   const btn = el('button', 'btn ghost small', '👤 Mon profil'); btn.onclick = () => openProfile(me.name);
-  txt.append(btn);
+  const fb = el('button', 'btn ghost small', '👥 Amis PGU'); fb.onclick = () => openFriends();
+  const row = el('div', 'welcome-btns'); row.append(btn, fb);
+  txt.append(row);
   w.append(av, txt);
 }
 
@@ -928,7 +931,54 @@ async function openProfile(name) {
 }
 function closeProfile() { $('profileModal').classList.add('hidden'); }
 $('profileModal').onclick = e => { if (e.target.id === 'profileModal') closeProfile(); };
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeProfile(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeProfile(); closeFriends(); } });
+
+// --- Amis PGU : en ligne, rejoindre leur salon, les inviter dans le sien ---
+let friendsTimer = null;
+async function openFriends() {
+  if (!me) return openPgu();
+  $('friendsModal').classList.remove('hidden');
+  await renderFriends();
+  clearInterval(friendsTimer); friendsTimer = setInterval(renderFriends, 8000);
+}
+function closeFriends() { $('friendsModal').classList.add('hidden'); clearInterval(friendsTimer); }
+$('friendsModal').onclick = e => { if (e.target.id === 'friendsModal') closeFriends(); };
+async function renderFriends() {
+  const card = $('friendsCard');
+  let d;
+  try { d = await apiCall('/api/pgu-friends'); } catch (err) { card.innerHTML = ''; card.append(el('div', 'muted', err.message)); return; }
+  card.innerHTML = '';
+  const close = el('button', 'close', '✕'); close.onclick = closeFriends;
+  card.append(close, el('h3', null, '👥 Amis PGU'));
+  if (room) card.append(el('div', 'muted small', `Invite tes amis connectés dans ton salon ${room.game.name} (${room.code}).`));
+  const list = el('div', 'friends-list');
+  const sorted = d.friends.sort((a, b) => b.online - a.online);
+  for (const f of sorted) {
+    const row = el('div', 'friend-row');
+    const dot = el('span', 'dot ' + (f.online ? 'on' : 'off'));
+    const info = el('div', 'friend-info');
+    info.append(el('b', null, f.name), el('span', 'muted small', f.online ? (f.room ? `🎮 ${f.room.game}${f.room.open ? ' · place libre' : ' · en partie'}` : 'en ligne') : 'hors ligne'));
+    row.append(avatarEl(f, undefined, 'avatar sm'), dot, info);
+    if (room && f.online && (!f.room || f.room.code !== room.code)) { const b = el('button', 'btn small', 'Inviter'); b.onclick = () => socket.emit('pguInvite', f.id); row.append(b); }
+    else if (!room && f.room) { const b = el('button', 'btn small', 'Rejoindre'); b.onclick = () => { closeFriends(); socket.emit('join', f.room.code); }; row.append(b); }
+    list.append(row);
+  }
+  if (!sorted.length) list.append(el('div', 'muted', 'Aucun de tes amis PGU n’a encore joué à Partiz.'));
+  card.append(list);
+  if (d.missing) card.append(el('div', 'muted small', `${d.missing} ami${d.missing > 1 ? 's' : ''} PGU ${d.missing > 1 ? 'n’ont' : 'n’a'} pas encore de profil Partiz.`));
+  const add = el('button', 'link', 'Ajouter des amis sur PGU ↗'); add.onclick = () => openPgu(false);
+  card.append(add);
+}
+$('inviteFriendsBtn').onclick = () => openFriends();
+socket.on('pguInvite', inv => {
+  const c = $('inviteCard'); c.innerHTML = '';
+  const txt = el('div', 'invite-txt'); txt.append(el('b', null, `${inv.from} t’invite !`), el('span', 'muted small', `${inv.game} · salon ${inv.code}`));
+  const yes = el('button', 'btn small', 'Rejoindre'); yes.onclick = () => { c.classList.add('hidden'); closeFriends(); socket.emit('join', inv.code); };
+  const no = el('button', 'btn ghost small', 'Plus tard'); no.onclick = () => c.classList.add('hidden');
+  c.append(avatarEl({ name: inv.from, avatar: inv.avatar }, undefined, 'avatar sm'), txt, yes, no);
+  c.classList.remove('hidden');
+  clearTimeout(c._t); c._t = setTimeout(() => c.classList.add('hidden'), 30000);
+});
 
 // --- XP de fin de partie ---
 socket.on('xp', ({ gain, result, levelUp, user, bots }) => {

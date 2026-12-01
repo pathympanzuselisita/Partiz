@@ -59,6 +59,19 @@ app.get('/api/avatar/:id', async (req, res) => {
   } catch (e) { console.error(e); res.status(500).end(); }
 });
 app.get('/api/profile/:name', api(req => db.profile(req.params.name)));
+// Amis PGU : qui est connecté, dans quel salon (pour rejoindre ou inviter)
+function presenceOf(uid) {
+  let online = false, room = null;
+  for (const s of io.sockets.sockets.values()) if (s.data.user?.id === uid) { online = true; room = rooms.get(s.data.room) || room; }
+  return { online, room };
+}
+app.get('/api/pgu-friends', api(async req => {
+  const me = await auth(req), { friends, missing } = await db.pguFriends(me.id);
+  return { missing, friends: friends.map(f => {
+    const { online, room } = presenceOf(f.id);
+    return { ...f, online, room: room ? { code: room.code, game: room.game.name, open: room.status === 'waiting' && room.players.length < maxP(room.game) } : null };
+  }) };
+}));
 app.get('/api/leaderboard', api(async () => ({ top: await db.leaderboard() })));
 
 const COLORS = ['#ff5d73', '#3fa7ff', '#3ddc84', '#ffb03d', '#b47cff', '#ff7ad9'];
@@ -465,6 +478,22 @@ io.on('connection', socket => {
     const room = rooms.get(clean(code, 4).toUpperCase());
     if (!room) return socket.emit('toast', 'Aucun salon avec ce code.');
     joinRoom(socket, room);
+  });
+
+  // Inviter un ami PGU dans son salon
+  socket.on('pguInvite', async friendId => {
+    const me = socket.data.user, room = rooms.get(socket.data.room), now = Date.now();
+    if (!me || !room || now - (socket.data.lastInvite || 0) < 1500) return;
+    socket.data.lastInvite = now;
+    try {
+      const { friends } = await db.pguFriends(me.id);
+      if (!friends.some(f => f.id === friendId)) return;
+      let sent = 0;
+      for (const s of io.sockets.sockets.values()) if (s.data.user?.id === friendId && s.data.room !== room.code) {
+        s.emit('pguInvite', { from: me.name, avatar: me.avatar, code: room.code, game: room.game.name }); sent++;
+      }
+      socket.emit('toast', sent ? 'Invitation envoyée ! 📨' : 'Ton ami n\u2019est pas disponible (hors ligne ou déjà dans ton salon).');
+    } catch (e) { console.error('Invitation :', e.message); }
   });
 
   socket.on('quick', gameId => {

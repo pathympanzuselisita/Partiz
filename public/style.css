@@ -677,3 +677,14 @@ button.pcard:not(:disabled):hover { transform: translateY(-5px); }
   background: linear-gradient(90deg, #22d3ee, #a855f7); color: #fff; }
 .pgu-btn img { height: 26px; width: auto; filter: drop-shadow(0 1px 3px rgba(0,0,0,.4)); }
 .pgu-hint { font-size: 13px; opacity: .8; text-align: center; line-height: 1.4; margin: 0; }
+
+/* ---------- Amis PGU ---------- */
+.welcome-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.friends-list { display: flex; flex-direction: column; gap: 8px; }
+.friend-row { display: flex; align-items: center; gap: 10px; background: var(--panel2); border-radius: 14px; padding: 8px 10px; }
+.friend-row .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.friend-row .dot.on { background: #3ddc84; box-shadow: 0 0 6px #3ddc84; } .friend-row .dot.off { background: #666; }
+.friend-info { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.invite-card { position: fixed; right: 16px; bottom: 16px; z-index: 30; display: flex; align-items: center; gap: 10px; background: var(--panel); border: 2px solid #ffc83d;
+  border-radius: 18px; padding: 10px 12px; box-shadow: 0 12px 40px rgba(0,0,0,.5); max-width: calc(100vw - 32px); }
+.invite-txt { display: flex; flex-direction: column; }
