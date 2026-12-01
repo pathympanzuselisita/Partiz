@@ -145,7 +145,7 @@ async function userFromToken(token) {
 // Connexion avec un badge PGU vérifié (voir pgu.js) : le profil Partiz est créé au premier passage.
 async function pguLogin(c, fetchAvatar) {
   await ready;
-  let u = await one('SELECT id, pgu_av FROM users WHERE pgu_id = ?', [c.sub]);
+  let u = await one('SELECT id, name, pgu_av FROM users WHERE pgu_id = ?', [c.sub]);
   if (!u) {
     const base = checkName(c.name);
     let name = base, i = 1;
@@ -155,6 +155,13 @@ async function pguLogin(c, fetchAvatar) {
     const { salt, hash } = hashPass(crypto.randomBytes(24).toString('hex')); // pas de mot de passe Partiz
     const row = await one('INSERT INTO users (name, salt, hash, created_at, pgu_id) VALUES (?, ?, ?, ?, ?) RETURNING id', [name, salt, hash, Date.now(), c.sub]);
     u = { id: row.id, pgu_av: 0 };
+  } else if (u.name !== c.name && /^[\p{L}\p{N} _.\-]{3,16}$/u.test(c.name)) {
+    // Pseudo changé sur PGU : repris ici (avec un chiffre s'il est déjà pris par quelqu'un d'autre)
+    let name = c.name, i = 1;
+    while (await one('SELECT 1 AS x FROM users WHERE lower(name) = lower(?) AND id <> ?', [name, u.id])) {
+      const n = String(++i); name = c.name.slice(0, 16 - n.length) + n;
+    }
+    if (name !== u.name) await q('UPDATE users SET name = ? WHERE id = ?', [name, u.id]);
   }
   // Photo du profil PGU, recopiée quand elle change
   if (c.av && c.av !== u.pgu_av && fetchAvatar) {
