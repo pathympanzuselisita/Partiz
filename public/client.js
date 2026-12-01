@@ -871,7 +871,7 @@ function renderMe() {
 
 // --- Connexion avec le profil PGU (Pathy's Gaming Universe) ---
 // Le launcher PGU ouvre Partiz avec un badge signé dans l'adresse (#pgu=…), échangé ici contre une session Partiz.
-let PGU_URL = 'https://pgu-launcher.netlify.app';
+let PGU_URL = 'https://pathysgaminguniverse.netlify.app';
 const pguReady = apiCall('/api/pgu').then(c => { PGU_URL = c.url; }).catch(() => {});
 const openPgu = async (connect = true) => { await pguReady; location.href = connect ? `${PGU_URL}/?connect=partiz` : PGU_URL; };
 $('pguBtn').onclick = () => openPgu();

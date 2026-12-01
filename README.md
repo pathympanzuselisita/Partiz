@@ -63,5 +63,5 @@ Le launcher ouvre Partiz avec un badge signé (`#pgu=…`) ; le serveur le véri
 du launcher sur `/api/public-key`) puis connecte le joueur à son profil Partiz, créé au premier passage
 avec le pseudo et la photo du profil PGU. Le mode invité reste disponible.
 
-- Variable d'environnement facultative : `PGU_URL` (adresse du launcher, par défaut `https://pgu-launcher.netlify.app`).
+- Variable d'environnement facultative : `PGU_URL` (adresse du launcher, par défaut `https://pathysgaminguniverse.netlify.app`).
 - Les anciennes routes `/api/register` et `/api/login` répondent maintenant « 410 » : les anciens profils ne servent plus.
