@@ -919,6 +919,20 @@ async function openProfile(name) {
   card.append(close, head, xpBar(p, true), nums, el('h4', null, 'Par jeu'), tbl,
     el('div', 'muted small', `Membre depuis le ${new Date(p.since).toLocaleDateString('fr-FR')}`));
   if (mine) {
+    // Supprimer son profil : confirmation en retapant son pseudo
+    const danger = el('details', 'danger-zone');
+    const sum = el('summary', null, 'Supprimer mon compte');
+    const note = el('div', 'muted small', 'Définitif : ton niveau, tes victoires et ta photo sur Partiz sont effacés. Ton profil PGU, lui, n\u2019est pas touché.');
+    const inp = el('input'); inp.placeholder = `Tape « ${p.name} » pour confirmer`; inp.autocomplete = 'off';
+    const del = el('button', 'btn danger small', 'Supprimer définitivement');
+    del.onclick = async () => {
+      try { await apiCall('/api/me', { confirm: inp.value }, 'DELETE'); }
+      catch (err) { return toast(err.message); }
+      token = null; me = null; store.set('partiz-token', null);
+      closeProfile(); renderMe(); loadLeaderboard(); socket.disconnect().connect(); toast('Ton compte Partiz a été supprimé.');
+    };
+    danger.append(sum, note, inp, del);
+    card.append(danger);
     const out = el('button', 'btn ghost small', 'Se déconnecter');
     out.onclick = async () => {
       try { await apiCall('/api/logout', {}); } catch {}
@@ -970,6 +984,7 @@ async function renderFriends() {
   card.append(add);
 }
 $('inviteFriendsBtn').onclick = () => openFriends();
+socket.on('accountDeleted', () => { token = null; me = null; store.set('partiz-token', null); renderMe(); });
 socket.on('pguInvite', inv => {
   const c = $('inviteCard'); c.innerHTML = '';
   const txt = el('div', 'invite-txt'); txt.append(el('b', null, `${inv.from} t’invite !`), el('span', 'muted small', `${inv.game} · salon ${inv.code}`));

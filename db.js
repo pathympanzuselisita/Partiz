@@ -178,6 +178,16 @@ async function pguFriends(userId) {
   return { friends: rows.map(publicUser).sort((a, b) => a.name.localeCompare(b.name, 'fr')), missing: ids.length - rows.length };
 }
 
+// Suppression définitive du profil (sessions, statistiques et photo partent avec, en cascade)
+async function deleteUser(userId, confirm) {
+  const u = await getUser(userId);
+  if (!u) throw new HttpError(404, 'Profil introuvable.');
+  if (String(confirm ?? '').trim().toLowerCase() !== u.name.toLowerCase()) throw new HttpError(403, 'Tape ton pseudo exactement pour confirmer.');
+  await q('DELETE FROM sessions WHERE user_id = ?', [userId]);
+  await q('DELETE FROM game_stats WHERE user_id = ?', [userId]);
+  await q('DELETE FROM users WHERE id = ?', [userId]);
+}
+
 const logout = token => q('DELETE FROM sessions WHERE token_hash = ?', [sha(String(token))]);
 
 // Photo : JPEG / PNG / WebP envoyée en data URL, déjà réduite par le navigateur (max 200 Ko)
@@ -220,4 +230,4 @@ async function profile(name) {
 
 const leaderboard = async () => (await q(`SELECT ${COLS} FROM users ORDER BY xp DESC, wins DESC, id LIMIT 10`)).map(publicUser);
 
-module.exports = { HttpError, ready, register, login, pguLogin, pguFriends, logout, userFromToken, publicUser, setAvatar, getAvatar, recordResult, profile, leaderboard, levelInfo, PG };
+module.exports = { HttpError, ready, register, login, pguLogin, pguFriends, deleteUser, logout, userFromToken, publicUser, setAvatar, getAvatar, recordResult, profile, leaderboard, levelInfo, PG };

@@ -688,3 +688,10 @@ button.pcard:not(:disabled):hover { transform: translateY(-5px); }
 .invite-card { position: fixed; right: 16px; bottom: 16px; z-index: 30; display: flex; align-items: center; gap: 10px; background: var(--panel); border: 2px solid #ffc83d;
   border-radius: 18px; padding: 10px 12px; box-shadow: 0 12px 40px rgba(0,0,0,.5); max-width: calc(100vw - 32px); }
 .invite-txt { display: flex; flex-direction: column; }
+
+/* ---------- Supprimer mon compte ---------- */
+.danger-zone { border-top: 1px solid rgba(255,255,255,.08); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.danger-zone summary { cursor: pointer; color: #ff7a8a; font-weight: 700; font-size: 14px; }
+.danger-zone[open] { gap: 8px; }
+.danger-zone input { padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.15); background: rgba(0,0,0,.25); color: inherit; font: inherit; }
+.btn.danger { background: #e5484d; color: #fff; }

@@ -49,6 +49,13 @@ app.post('/api/pgu-login', api(async req => {
 }));
 app.post('/api/logout', api(async req => { await db.logout(tokenOf(req)); return { ok: true }; }));
 app.get('/api/me', api(async req => ({ user: db.publicUser(await auth(req)) })));
+// Supprimer son profil Partiz (confirmation : retaper son pseudo)
+app.delete('/api/me', api(async req => {
+  const me = await auth(req);
+  await db.deleteUser(me.id, req.body?.confirm);
+  for (const s of io.sockets.sockets.values()) if (s.data.user?.id === me.id) { s.data.user = null; s.emit('accountDeleted'); }
+  return { ok: true };
+}));
 // La photo se change sur le profil PGU (elle est recopiée à la connexion suivante)
 app.post('/api/avatar', api(() => { throw new db.HttpError(410, 'Change ta photo sur ton profil PGU.'); }));
 app.get('/api/avatar/:id', async (req, res) => {
