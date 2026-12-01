@@ -4,6 +4,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const GAMES = require('./games');
 const db = require('./db');
+const pgu = require('./pgu');
 const { AI, NAMES: BOT_NAMES, menteurChallenge, loupgarouTalk, loupgarouPeek } = require('./bots');
 
 const rooms = new Map(); // code -> room
@@ -33,15 +34,23 @@ const limit = req => {
   if (a.length >= 20) throw new db.HttpError(429, 'Trop de tentatives, réessaie dans quelques minutes.');
   a.push(now); attempts.set(k, a);
 };
-app.post('/api/register', api(req => { limit(req); return db.register(req.body?.name, req.body?.password); }));
-app.post('/api/login', api(req => { limit(req); return db.login(req.body?.name, req.body?.password); }));
+// Les profils se créent et se connectent sur le launcher PGU (un seul profil pour tous les jeux)
+const PGU_ONLY = 'Les profils se créent maintenant sur Pathy\'s Gaming Universe : utilise « Se connecter avec PGU ».';
+app.post('/api/register', api(() => { throw new db.HttpError(410, PGU_ONLY); }));
+app.post('/api/login', api(() => { throw new db.HttpError(410, PGU_ONLY); }));
+app.get('/api/pgu', (req, res) => res.json({ url: pgu.PGU_URL, game: pgu.GAME }));
+app.post('/api/pgu-login', api(async req => {
+  limit(req);
+  let claims;
+  try { claims = await pgu.verify(req.body?.token); }
+  catch (e) { console.error('PGU :', e.message); throw new db.HttpError(503, 'Le service PGU ne répond pas, réessaie dans un instant.'); }
+  if (!claims) throw new db.HttpError(401, 'Lien de connexion PGU invalide ou expiré : relance le jeu depuis le launcher.');
+  return db.pguLogin(claims, pgu.fetchAvatar);
+}));
 app.post('/api/logout', api(async req => { await db.logout(tokenOf(req)); return { ok: true }; }));
 app.get('/api/me', api(async req => ({ user: db.publicUser(await auth(req)) })));
-app.post('/api/avatar', api(async req => {
-  const user = await db.setAvatar((await auth(req)).id, req.body?.image);
-  refreshUserEverywhere(user);
-  return { user };
-}));
+// La photo se change sur le profil PGU (elle est recopiée à la connexion suivante)
+app.post('/api/avatar', api(() => { throw new db.HttpError(410, 'Change ta photo sur ton profil PGU.'); }));
 app.get('/api/avatar/:id', async (req, res) => {
   try {
     const a = await db.getAvatar(Number(req.params.id) || 0);

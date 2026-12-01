@@ -859,7 +859,7 @@ function renderMe() {
   chip.onclick = () => openProfile(me.name);
   const w = $('welcomeBox'); w.innerHTML = '';
   const av = avatarEl(me, undefined, 'avatar xl'); av.title = 'Changer ma photo'; av.classList.add('clickable');
-  av.onclick = () => $('avatarInput').click();
+  av.onclick = () => openPgu(false);
   const txt = el('div', 'welcome-txt');
   txt.append(el('div', 'hello', `Salut ${me.name} !`));
   const lv = el('div', 'level-line'); lv.append(el('span', 'lvl big', `Niveau ${me.level}`), el('span', 'muted', `${me.wins} victoire${me.wins > 1 ? 's' : ''} · ${me.games} partie${me.games > 1 ? 's' : ''}`));
@@ -869,57 +869,26 @@ function renderMe() {
   w.append(av, txt);
 }
 
-// --- Création / connexion ---
-let authMode = 'register', pendingPhoto = null;
-document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
-  authMode = t.dataset.tab;
-  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
-  $('authSubmit').textContent = authMode === 'register' ? 'Créer mon profil' : 'Me connecter';
-  $('photoPick').classList.toggle('hidden', authMode !== 'register');
-  $('authPass').autocomplete = authMode === 'register' ? 'new-password' : 'current-password';
-  $('authError').textContent = '';
-});
+// --- Connexion avec le profil PGU (Pathy's Gaming Universe) ---
+// Le launcher PGU ouvre Partiz avec un badge signé dans l'adresse (#pgu=…), échangé ici contre une session Partiz.
+let PGU_URL = 'https://pgu-launcher.netlify.app';
+const pguReady = apiCall('/api/pgu').then(c => { PGU_URL = c.url; }).catch(() => {});
+const openPgu = async (connect = true) => { await pguReady; location.href = connect ? `${PGU_URL}/?connect=partiz` : PGU_URL; };
+$('pguBtn').onclick = () => openPgu();
 $('guestToggle').onclick = () => $('guestBox').classList.toggle('hidden');
-$('authForm').onsubmit = async e => {
-  e.preventDefault();
-  $('authError').textContent = '';
-  $('authSubmit').disabled = true;
+async function pguLoginFromHash() {
+  const m = /[#&]pgu=([A-Za-z0-9_\-.]+)/.exec(location.hash);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname + location.search); // le badge ne reste pas dans l'adresse
   try {
-    const { token: t, user } = await apiCall(`/api/${authMode}`, { name: $('authName').value, password: $('authPass').value });
-    token = t;
-    let u = user;
-    if (authMode === 'register' && pendingPhoto) u = (await apiCall('/api/avatar', { image: pendingPhoto })).user;
-    setSession(t, u);
-    $('authPass').value = '';
-    toast(authMode === 'register' ? `Bienvenue sur Partiz, ${u.name} ! 🎉` : `Re-bonjour ${u.name} !`);
-  } catch (err) { $('authError').textContent = err.message; }
-  $('authSubmit').disabled = false;
-};
-
-// --- Photo : recadrée en carré 192×192 et compressée dans le navigateur ---
-async function shrinkPhoto(file) {
-  if (!file || !file.type.startsWith('image/')) throw new Error('Choisis une image.');
-  const bmp = await createImageBitmap(file);
-  const S = 192, c = document.createElement('canvas'); c.width = c.height = S;
-  const side = Math.min(bmp.width, bmp.height);
-  c.getContext('2d').drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, S, S);
-  return c.toDataURL('image/jpeg', 0.85);
+    const { token: t, user } = await apiCall('/api/pgu-login', { token: m[1] });
+    setSession(t, user);
+    toast(`Connecté avec ton profil PGU : salut ${user.name} ! 🎉`);
+    return true;
+  } catch (err) { $('authError').textContent = err.message; return false; }
 }
-$('photoInput').onchange = async e => {
-  try {
-    pendingPhoto = await shrinkPhoto(e.target.files[0]);
-    const pv = $('photoPreview'); pv.innerHTML = ''; const img = el('img'); img.src = pendingPhoto; pv.append(img);
-  } catch (err) { toast(err.message); }
-};
-$('avatarInput').onchange = async e => {
-  try {
-    const image = await shrinkPhoto(e.target.files[0]);
-    me = (await apiCall('/api/avatar', { image })).user;
-    renderMe(); loadLeaderboard(); toast('Photo de profil mise à jour 📸');
-    if (!$('profileModal').classList.contains('hidden')) openProfile(me.name);
-  } catch (err) { toast(err.message); }
-  e.target.value = '';
-};
+
+// La photo se change sur le profil PGU (recopiée à la connexion suivante)
 
 // --- Fiche profil ---
 async function openProfile(name) {
@@ -929,10 +898,10 @@ async function openProfile(name) {
   const card = $('profileCard'); card.innerHTML = '';
   const close = el('button', 'close', '✕'); close.onclick = closeProfile;
   const av = avatarEl(p, undefined, 'avatar xxl');
-  if (mine) { av.classList.add('clickable'); av.title = 'Changer ma photo'; av.onclick = () => $('avatarInput').click(); }
+  if (mine) { av.classList.add('clickable'); av.title = 'Changer ma photo'; av.onclick = () => openPgu(false); }
   const head = el('div', 'profile-head');
   head.append(av, el('h3', null, p.name), el('div', 'lvl big', `Niveau ${p.level}`));
-  if (mine) { const ch = el('button', 'link', '📷 Changer ma photo'); ch.onclick = () => $('avatarInput').click(); head.append(ch); }
+  if (mine) { const ch = el('button', 'link', '📷 Changer ma photo'); ch.onclick = () => openPgu(false); head.append(ch); }
   const nums = el('div', 'profile-nums');
   for (const [v, l] of [[`#${p.rank}`, 'classement'], [p.wins, 'victoires'], [p.games, 'parties'], [p.games ? Math.round(100 * p.wins / p.games) + '%' : '—', 'réussite']]) {
     const b = el('div'); b.append(el('b', null, v), el('span', null, l)); nums.append(b);
@@ -993,6 +962,7 @@ async function loadLeaderboard() {
 
 // --- Démarrage ---
 (async () => {
+  await pguLoginFromHash();
   if (token) {
     try { me = (await apiCall('/api/me')).user; }
     catch { token = null; store.set('partiz-token', null); }

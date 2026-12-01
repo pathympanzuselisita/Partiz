@@ -55,6 +55,12 @@ CREATE TABLE IF NOT EXISTS game_stats (
 `;
 const ready = (async () => {
   for (const stmt of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) await q(stmt);
+  // Profil PGU (Pathy's Gaming Universe) relié au profil Partiz
+  for (const col of ['pgu_id TEXT', 'pgu_av INTEGER NOT NULL DEFAULT 0']) {
+    try { await q(`ALTER TABLE users ADD COLUMN ${PG ? 'IF NOT EXISTS ' : ''}${col}`); }
+    catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
+  }
+  await q('CREATE UNIQUE INDEX IF NOT EXISTS users_pgu ON users (pgu_id)');
   console.log(`Base de données prête (${PG ? 'PostgreSQL / Neon' : 'SQLite local'})`);
 })();
 const one = async (sql, params) => (await q(sql, params))[0];
@@ -136,6 +142,30 @@ async function userFromToken(token) {
   if (!s || s.expires_at < Date.now()) return null;
   return (await getUser(s.user_id)) || null;
 }
+// Connexion avec un badge PGU vérifié (voir pgu.js) : le profil Partiz est créé au premier passage.
+async function pguLogin(c, fetchAvatar) {
+  await ready;
+  let u = await one('SELECT id, pgu_av FROM users WHERE pgu_id = ?', [c.sub]);
+  if (!u) {
+    const base = checkName(c.name);
+    let name = base, i = 1;
+    while (await one('SELECT 1 AS x FROM users WHERE lower(name) = lower(?)', [name])) {
+      const n = String(++i); name = base.slice(0, 16 - n.length) + n; // pseudo déjà pris ici : Pathy -> Pathy2
+    }
+    const { salt, hash } = hashPass(crypto.randomBytes(24).toString('hex')); // pas de mot de passe Partiz
+    const row = await one('INSERT INTO users (name, salt, hash, created_at, pgu_id) VALUES (?, ?, ?, ?, ?) RETURNING id', [name, salt, hash, Date.now(), c.sub]);
+    u = { id: row.id, pgu_av: 0 };
+  }
+  // Photo du profil PGU, recopiée quand elle change
+  if (c.av && c.av !== u.pgu_av && fetchAvatar) {
+    try {
+      const buf = await fetchAvatar(c.avatar);
+      if (buf) await q('UPDATE users SET avatar = ?, avatar_v = avatar_v + 1, pgu_av = ? WHERE id = ?', [buf, c.av, u.id]);
+    } catch (e) { console.error('Photo PGU :', e.message); }
+  }
+  return { token: await createSession(u.id), user: publicUser(await getUser(u.id)) };
+}
+
 const logout = token => q('DELETE FROM sessions WHERE token_hash = ?', [sha(String(token))]);
 
 // Photo : JPEG / PNG / WebP envoyée en data URL, déjà réduite par le navigateur (max 200 Ko)
@@ -178,4 +208,4 @@ async function profile(name) {
 
 const leaderboard = async () => (await q(`SELECT ${COLS} FROM users ORDER BY xp DESC, wins DESC, id LIMIT 10`)).map(publicUser);
 
-module.exports = { HttpError, ready, register, login, logout, userFromToken, publicUser, setAvatar, getAvatar, recordResult, profile, leaderboard, levelInfo, PG };
+module.exports = { HttpError, ready, register, login, pguLogin, logout, userFromToken, publicUser, setAvatar, getAvatar, recordResult, profile, leaderboard, levelInfo, PG };

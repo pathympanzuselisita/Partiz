@@ -55,3 +55,13 @@ Les captures d'écran sont dans `captures/`.
    - `anyTurn: true` (optionnel) : autorise des actions hors de son tour.
 2. L'ajouter dans `games/index.js`.
 3. Ajouter une fonction d'affichage `RENDER.monjeu` dans `public/client.js`.
+
+## Profil PGU (Pathy's Gaming Universe)
+
+Les profils se créent sur le launcher **PGU** : un seul profil pour tous les jeux.
+Le launcher ouvre Partiz avec un badge signé (`#pgu=…`) ; le serveur le vérifie (`pgu.js`, clé publique
+du launcher sur `/api/public-key`) puis connecte le joueur à son profil Partiz, créé au premier passage
+avec le pseudo et la photo du profil PGU. Le mode invité reste disponible.
+
+- Variable d'environnement facultative : `PGU_URL` (adresse du launcher, par défaut `https://pgu-launcher.netlify.app`).
+- Les anciennes routes `/api/register` et `/api/login` répondent maintenant « 410 » : les anciens profils ne servent plus.

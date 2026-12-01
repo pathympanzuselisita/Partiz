@@ -670,3 +670,10 @@ button.pcard:not(:disabled):hover { transform: translateY(-5px); }
 
 .btn.peek { background: linear-gradient(135deg, #ffd6e8, #ff9fbf); color: #4a1030; }
 .peek-tag { margin-top: 4px; font-size: .8rem; font-weight: 800; background: rgba(255, 159, 191, .2); border: 1px solid #ff9fbf; padding: 2px 10px; border-radius: 999px; animation: pulse 1.6s infinite; }
+
+/* ---------- Connexion avec le profil PGU (Pathy's Gaming Universe) ---------- */
+.pgu-connect { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 6px 4px; }
+.pgu-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
+  background: linear-gradient(90deg, #22d3ee, #a855f7); color: #fff; }
+.pgu-btn img { height: 26px; width: auto; filter: drop-shadow(0 1px 3px rgba(0,0,0,.4)); }
+.pgu-hint { font-size: 13px; opacity: .8; text-align: center; line-height: 1.4; margin: 0; }

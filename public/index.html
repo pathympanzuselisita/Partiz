@@ -31,21 +31,12 @@
 
       <!-- Pas connecté : créer un profil / se connecter -->
       <div id="authBox" class="auth hidden">
-        <div class="tabs">
-          <button class="tab active" data-tab="register">Créer mon profil</button>
-          <button class="tab" data-tab="login">Me connecter</button>
-        </div>
-        <form id="authForm" autocomplete="on">
-          <label class="photo-pick" id="photoPick" title="Ajouter une photo de profil">
-            <input type="file" id="photoInput" accept="image/*" hidden>
-            <span class="photo-preview" id="photoPreview">📷</span>
-            <span class="photo-hint">Ajouter une photo</span>
-          </label>
-          <input id="authName" name="username" maxlength="16" placeholder="Pseudo" autocomplete="username" required>
-          <input id="authPass" name="password" type="password" maxlength="100" placeholder="Mot de passe (6 caractères min.)" autocomplete="new-password" required>
-          <button class="btn big" id="authSubmit">Créer mon profil</button>
+        <!-- Un seul profil pour tous les jeux : connexion via le launcher PGU -->
+        <div class="pgu-connect">
+          <button class="btn big pgu-btn" id="pguBtn" type="button"><img src="img/pgu-logo.png" alt="">Se connecter avec PGU</button>
+          <p class="pgu-hint">Un seul profil pour tous les jeux de <b>Pathy's Gaming Universe</b> : crée-le une fois, joue partout.</p>
           <div class="auth-error" id="authError"></div>
-        </form>
+        </div>
         <button class="link" id="guestToggle">ou jouer en invité (sans niveaux)</button>
         <div id="guestBox" class="guest hidden">
           <input id="name" maxlength="16" placeholder="Pseudo d'invité">
