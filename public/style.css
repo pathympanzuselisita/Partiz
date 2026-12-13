@@ -518,8 +518,8 @@ button.pcard:not(:disabled):hover { transform: translateY(-5px); }
 .ring-arrows path { fill: none; stroke: rgba(255,255,255,.75); stroke-width: 6; stroke-linecap: round; }
 .ring-arrows polygon { fill: rgba(255,255,255,.75); }
 .dir-ring.cw .ring-arrows { animation: spin1 5s linear infinite; }
-.dir-ring.ccw .ring-arrows { animation: spin1 5s linear infinite reverse; transform: scaleX(-1); }
-.dir-ring.ccw .ring-arrows { animation-name: spinRev; }
+/* Sens inverse : les flèches sont dessinées en miroir ET tournent dans l'autre sens (sans « reverse », qui annulerait l'effet) */
+.dir-ring.ccw .ring-arrows { animation: spinRev 5s linear infinite; transform: scaleX(-1); }
 @keyframes spinRev { from { transform: scaleX(-1) rotate(0); } to { transform: scaleX(-1) rotate(360deg); } }
 .dir-ring .color-chip { width: 40px; height: 40px; }
 
